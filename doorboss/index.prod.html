@@ -928,7 +928,22 @@ const byId = (arr, id) => arr.find(x => x.id===id);
 const userName = id => (byId(A.users,id) || A.users.find(u => u.email && u.email===id) || {}).name || '—';
 const userColor = id => (byId(A.users,id)||{}).color || '#888';
 const isMgr = () => A.me && (A.me.role==='manager' || A.me.role==='admin');
-const isMine = p => !!(A.me && p && (p.last_knock_by===A.me.id || (A.me.email && p.last_knock_by===A.me.email)));   // server writes the rep's email, the app writes the id
+/* v22.20 (P2409): who owns a follow-up = the rep in last_knock_by (the app writes the id, the server the email, or the NAME when the rep has
+   no email). Compared trimmed + case-insensitive. An open appointment belongs to its setter (user_id) or closer. */
+const sameWho = (x, y) => { if (x==null || y==null) return false; const a=String(x).trim().toLowerCase(); return a!=='' && a===String(y).trim().toLowerCase(); };
+const isMe = who => !!(A.me && who!=null && (sameWho(who, A.me.id) || sameWho(who, A.me.email) || sameWho(who, A.me.name)));
+const isMine = p => !!(A.me && p && isMe(p.last_knock_by));   // server writes the rep's email (or name), the app writes the id
+const ownerName = who => { if (who==null || String(who).trim()==='') return 'No owner'; const u = (A.users||[]).find(u => sameWho(u.id, who) || sameWho(u.email, who) || sameWho(u.name, who)); return u ? u.name : String(who); };
+const openApOf = p => { const a = apptOf(p); return a && (a.status==='scheduled' || a.status==='confirmed') ? a : null; };
+const apMine = a => !!a && (isMe(a.user_id) || isMe(a.closer_id));
+/* a house holding ANOTHER rep's open follow-up or appointment: never this rep's Knock next, route stop or bulk mark (an owner-less one is free) */
+const heldByOther = p => { if (!p || !A.me) return false; const a = openApOf(p);
+  if (p.status==='callback') return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
+  if (a) return !apMine(a);
+  if (p.status==='appointment') return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
+  return false; };
+/* managers/admins: Follow-ups shows the whole team (default, the old behaviour) or only their own; remembered per phone */
+const followTeam = () => { if (!isMgr()) return false; if (A.followScope == null) { try { A.followScope = localStorage.getItem('doorboss.followscope.v1') || 'team'; } catch(e){ A.followScope = 'team'; } } return A.followScope !== 'mine'; };
 const myTerrs = () => A.terrs.filter(t => (t.assigned_user_ids||[]).includes(A.me.id));
 const inMyTerr = p => { const ts = myTerrs(); if (!ts.length) return true; return ts.some(t => t.id===p.territory_id || pointInPoly([p.lat,p.lng], t.polygon)); };
 const isKnockable = p => {
@@ -1335,8 +1350,8 @@ function updateNext(){
   const card=$('#nextCard'); const skipped = skipLoad();
   if (A.route){ showNextRouteCard(); return; }
   if (!A.myPos || A.draw){ card.hidden=true; A.nextId=null; return; }
-  const cand = A.props.filter(p => hasLL(p) && (!A.mine ? true : inMyTerr(p)) && p.status!=='do_not_knock' && !skipped[p.id]);
-  const due = cand.filter(p => p.status==='callback' && p.callback_at && p.callback_at <= now()+30*60000);
+  const cand = A.props.filter(p => hasLL(p) && (!A.mine ? true : inMyTerr(p)) && p.status!=='do_not_knock' && !skipped[p.id] && !heldByOther(p));   // v22.20: never another rep's open follow-up/appointment
+  const due = cand.filter(p => p.status==='callback' && p.callback_at && p.callback_at <= now()+30*60000 && isMine(p));   // v22.20: only MY follow-ups are "due" for me
   let pickP=null, why='';
   const nearest = arr => { let best=null, bd=Infinity; for (const p of arr){ const d=haversine(A.myPos,[p.lat,p.lng]); if (d<bd){ bd=d; best=p; } } return best ? {p:best, d:bd} : undefined; };
   if (due.length){ const n=nearest(due); pickP=n.p; why='Follow-up due · '+fmtDist(n.d); }
@@ -1437,7 +1452,7 @@ function drawFinish(){
    Callbacks due go first in time order; the rest are walked in distance order.
    ============================================================ */
 function planRoute(start, props, opts={}){
-  const due = props.filter(p => p.status==='callback' && p.callback_at && p.callback_at <= now()+2*3600000).sort((a,b)=>a.callback_at-b.callback_at);
+  const due = props.filter(p => p.status==='callback' && p.callback_at && p.callback_at <= now()+2*3600000 && isMine(p)).sort((a,b)=>a.callback_at-b.callback_at);   // v22.20: my own only
   const rest = props.filter(p => !due.includes(p));
   const d = (a,b) => haversine(a,b);
   // nearest neighbour over `rest`
@@ -1465,13 +1480,13 @@ function routeCandidates(){
   const inTerr = !A.mine ? A.props : A.props.filter(inMyTerr);
   /* v22.15: a route can be pinned to one installer (bankrupt-installer routes are the point) */
   const byInst = A.routeInstaller ? inTerr.filter(p => p.installer === A.routeInstaller) : inTerr;
-  return byInst.filter(p => hasLL(p) && p.status!=='do_not_knock' && (isKnockable(p)));
+  return byInst.filter(p => hasLL(p) && p.status!=='do_not_knock' && (isKnockable(p)) && !heldByOther(p));   // v22.20
 }
 /* v22.15 (10/29, Charles): if the knockable doors in territory span >= 2 installers with >= 3 houses each, ask which
    installer to walk first. Tiny fixed panel (no bottom sheet in this file), 44px buttons, top 6 by house count + all. */
 function routeInstallerChooser(){
   const inTerr = !A.mine ? A.props : A.props.filter(inMyTerr);
-  const kn = inTerr.filter(p => hasLL(p) && p.status!=='do_not_knock' && isKnockable(p));
+  const kn = inTerr.filter(p => hasLL(p) && p.status!=='do_not_knock' && isKnockable(p) && !heldByOther(p));   // v22.20
   const counts = {};
   for (const p of kn){ const k = p.installer || ''; if (!k) continue; counts[k] = (counts[k]||0) + 1; }
   const top = Object.keys(counts).filter(k => counts[k] >= 3).sort((a,b) => counts[b]-counts[a]).slice(0,6);
@@ -1564,7 +1579,7 @@ function renderSheet(){
           <div class="muted" style="font-size:12px">Set by ${esc(userName(ap.user_id))} · ${ap.ghl_event_id?'on the GHL calendar':'syncing to GHL calendar'}${ap.note?' · '+esc(ap.note):''}</div>
           ${ap.pending ? '<div class="muted" style="font-size:12px">Saved on this phone · syncing</div>' : ''}${open && !ap.pending ? `<div class="quick" id="apActs">${ap.status==='scheduled'?'<button data-ap="confirmed">Confirmed</button>':''}${past?'<button data-ap="held">Held</button><button data-ap="no_show">No-show</button>':''}<button data-ap="rescheduled">Reschedule</button><button data-ap="cancelled">Cancel</button></div>` : ''}
           <div id="apResult" hidden><div class="eyebrow" style="margin-bottom:6px">How did it go?</div><div class="quick"><button data-res="signed">Signed</button><button data-res="follow_up">Needs follow-up</button><button data-res="lost">Lost</button></div></div>
-          <div id="apWhen" hidden><input type="datetime-local" id="apWhenInput"><button class="btn sm primary" id="apWhenSave" style="margin-top:6px">Save new time</button></div>
+          <div id="apWhen" hidden><div class="quick" id="apSlots" style="margin-bottom:6px"></div><input type="datetime-local" id="apWhenInput"><button class="btn sm primary" id="apWhenSave" style="margin-top:6px">Save new time</button></div>
         </div>`; })()}
       <div>
         <div class="eyebrow" style="margin-bottom:8px">Log this door</div>
@@ -1574,7 +1589,7 @@ function renderSheet(){
       </div>
       ${needsWhen?`<div class="stack" style="gap:8px"><div class="eyebrow">${sel==='callback'?'Follow-up when':'Appointment when'}</div>
         <div class="quick" id="quickWhen">
-          ${sel==='callback'?`<button data-min="120">In 2 hours</button><button data-tmr="17">Tomorrow 5 pm</button><button data-days="2">In 2 days</button><button data-days="7">Next week</button>`:`<button data-tmr="10">Tomorrow 10 am</button><button data-tmr="18">Tomorrow 6 pm</button><button data-days="2">In 2 days 6 pm</button>`}
+          ${sel==='callback'?`<button data-min="120">In 2 hours</button><button data-tmr="17">Tomorrow 5 pm</button><button data-days="2">In 2 days</button><button data-days="7">Next week</button>`:`<span class="muted" style="font-size:12px">Reading open times\u2026</span>`}
         </div>
         <input type="datetime-local" id="whenInput" value="${A.pendingWhen?toLocalInput(A.pendingWhen):''}"></div>`:''}
       ${sel==='callback'||sel==='interested'||sel==='appointment'?`<label class="okText"><input type="checkbox" id="okText" ${A.pendingTextOk?'checked':''}> They said it's OK to text them</label>`:''}
@@ -1609,7 +1624,7 @@ function renderSheet(){
   $$('.sbtn',el).forEach(b=>b.onclick=()=>{
     if (!A.sheetProp || A.sheetProp.id !== p.id) return;
     const cur=apptOf(p);
-    if (b.dataset.st==='appointment' && isOpenAp(cur) && !cur.pending){ const w=$('#apWhen'); if (w){ w.hidden=false; $('#apResult').hidden=true; $('#apWhenInput').value=toLocalInput(cur.at); w.scrollIntoView({ behavior:'smooth', block:'center' }); } toast('Already booked · pick a new time to reschedule'); return; }
+    if (b.dataset.st==='appointment' && isOpenAp(cur) && !cur.pending){ const w=$('#apWhen'); if (w){ w.hidden=false; $('#apResult').hidden=true; $('#apWhenInput').value=toLocalInput(cur.at); fillOpenTimes($('#apSlots'), null, false); w.scrollIntoView({ behavior:'smooth', block:'center' }); } toast('Already booked · pick a new time to reschedule'); return; }
     if (TERMINAL.has(b.dataset.st)){ A.pendingStatus=b.dataset.st; saveKnock({ quick:true }); return; }
     setPending(b.dataset.st); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; });
   const ok=$('#okText'); if (ok) ok.onchange=()=>{ A.pendingTextOk=ok.checked; };
@@ -1621,7 +1636,8 @@ function renderSheet(){
     confirmBox('Start intake with '+(ownerFirst(p)==='there'?'this homeowner':ownerFirst(p))+'?', 'Opens the intake with their details filled in and adds them to GHL, assigned to you. Do this when you are sitting down with them.', ()=>{ (window.top||window).location.href='/intake/new?doorbossPropertyId='+encodeURIComponent(p.id); }, 'Start intake');
   };
   const ba=$('#bookAppt'); if (ba) ba.onclick=()=>{ setPending('appointment'); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; const qw=$('#quickWhen'); if (qw) qw.scrollIntoView({ behavior:'smooth', block:'center' }); };
-  const qw=$('#quickWhen'); if (qw) qw.onclick=e=>{ const b=e.target.closest('button'); if (!b) return; let t; if (b.dataset.min) t=now()+b.dataset.min*60000; if (b.dataset.tmr || b.dataset.days){ const d=new Date(); d.setDate(d.getDate()+(b.dataset.tmr?1:+b.dataset.days)); d.setHours(b.dataset.tmr?+b.dataset.tmr:(sel==='callback'?17:18),0,0,0); t=d.getTime(); } A.pendingWhen=t; $('#whenInput').value=toLocalInput(t); $$('#quickWhen button').forEach(x=>x.classList.toggle('on',x===b)); };
+  const qw=$('#quickWhen'); if (qw && sel==='appointment') fillOpenTimes(qw, A.pendingWhen, true);
+  if (qw) qw.onclick=e=>{ const b=e.target.closest('button'); if (!b) return; if (b.dataset.day){ A.otDay=b.dataset.day; fillOpenTimes(qw, A.pendingWhen, true); return; } let t; if (b.dataset.at) t=+b.dataset.at; if (b.dataset.min) t=now()+b.dataset.min*60000; if (b.dataset.tmr || b.dataset.days){ const d=new Date(); d.setDate(d.getDate()+(b.dataset.tmr?1:+b.dataset.days)); d.setHours(b.dataset.tmr?+b.dataset.tmr:(sel==='callback'?17:18),0,0,0); t=d.getTime(); } A.pendingWhen=t; $('#whenInput').value=toLocalInput(t); $$('#quickWhen button').forEach(x=>x.classList.toggle('on',x===b)); };
   const wi=$('#whenInput'); if (wi) wi.onchange=()=>{ A.pendingWhen = wi.value ? new Date(wi.value).getTime() : null; };
   $('#saveKnock').onclick = saveKnock;
   const pi=$('#photoInput'); if (pi) pi.onchange = async () => { const f=pi.files[0]; if (!f) return; try { const d=await compressImage(f, 1280, 0.72); (A.pendingPhotos ||= []).push(d); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; } catch(e){ toast('Could not read that photo'); } };
@@ -1632,16 +1648,54 @@ function renderSheet(){
   const apActs=$('#apActs'); if (apActs){ const ap=apptOf(p);
     apActs.onclick = async e => { const b=e.target.closest('button'); if (!b) return; const st=b.dataset.ap;
       if (st==='held'){ $('#apResult').hidden=false; $('#apWhen').hidden=true; return; }
-      if (st==='rescheduled'){ $('#apWhen').hidden=false; $('#apResult').hidden=true; $('#apWhenInput').value=toLocalInput(ap.at); return; }
+      if (st==='rescheduled'){ $('#apWhen').hidden=false; $('#apResult').hidden=true; $('#apWhenInput').value=toLocalInput(ap.at); fillOpenTimes($('#apSlots'), null, false); return; }
       const patch = st==='no_show' ? { status:st, callback_at:new Date(atLocal(1,17)).toISOString() } : { status:st };
       await apUpdate(p, ap, patch, { confirmed:'Confirmed', no_show:'No-show logged · follow-up set for tomorrow 5 pm', cancelled:'Cancelled' }[st] || 'Saved', b); };
     const res=$('#apResult'); if (res) res.onclick = async e => { const b=e.target.closest('button'); if (!b) return; const rs=b.dataset.res;
       const patch = rs==='follow_up' ? { status:'held', result:rs, callback_at:new Date(atLocal(3,17)).toISOString() } : { status:'held', result:rs };
       await apUpdate(p, ap, patch, { signed:'Signed · saved', follow_up:'Held · follow-up set in 3 days at 5 pm', lost:'Held · marked lost' }[rs], b); };
+    const aps=$('#apSlots'); if (aps) aps.onclick = e => { const b=e.target.closest('button'); if (!b) return; if (b.dataset.day){ A.otDay=b.dataset.day; fillOpenTimes(aps, null, false); return; }
+      if (b.dataset.at){ $('#apWhenInput').value=toLocalInput(+b.dataset.at); $$('#apSlots button[data-at]').forEach(x=>x.classList.toggle('on',x===b)); } };
     const ws=$('#apWhenSave'); if (ws) ws.onclick = async () => { const v=$('#apWhenInput').value; if (!v) return toast('Pick a time'); await apUpdate(p, ap, { status:'rescheduled', at:new Date(v).getTime() }, 'Rescheduled', ws); };
   }
 }
 const atLocal = (days, hour) => { const d=new Date(); d.setDate(d.getDate()+days); d.setHours(hour,0,0,0); return d.getTime(); };   // DST-safe, phone's local time
+/* v22.19 (Charles 11/13, P2027): appointment times = the open times on the rep's own CRM calendar, the same ones the portal Appointments hub and
+   the CRM offer. Read through the portal (same token + company header as the intake lookup), cached 2 minutes on the phone. Any failure (no signal,
+   no CRM calendar yet, app opened off the portal) falls back to the old quick buttons + time box, so booking never gets stuck. */
+async function fetchOpenTimes(){
+  if (A.openTimes && Date.now() - A.openTimes.at < 120000) return A.openTimes;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('No signal right now');
+  const hdr = { Authorization: 'Bearer ' + (localStorage.getItem('doorboss.token') || localStorage.getItem('repAccessKey') || '') };
+  try { const co = localStorage.getItem('actingCompany'); if (co) hdr['x-company'] = co; } catch (e) {}
+  let tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+  const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null; const tmr = ac ? setTimeout(() => { try { ac.abort(); } catch (e) {} }, 9000) : null;
+  let r, j = null;
+  try { r = await fetch('/api/portal/appt-hub?slots=1&days=7&tz=' + encodeURIComponent(tz), { headers: hdr, credentials: 'same-origin', signal: ac ? ac.signal : undefined }); } finally { if (tmr) clearTimeout(tmr); }
+  try { j = await r.json(); } catch (e) {}
+  if (!r.ok || !j || !j.slots) throw new Error((j && j.error) || ('Open times not available (' + r.status + ')'));
+  A.openTimes = { at: Date.now(), slots: j.slots, cal: (j.calendar && j.calendar.name) || '' };
+  return A.openTimes;
+}
+function openTimesHtml(ot, picked){
+  const days = Object.keys(ot.slots).filter(d => (ot.slots[d] || []).length).sort();
+  if (!days.length) return null;
+  const day = (A.otDay && days.includes(A.otDay)) ? A.otDay : days[0];
+  const dl = d => new Date(ot.slots[d][0]).toLocaleDateString([], { weekday:'short', month:'numeric', day:'numeric' });
+  return `<div class="muted" style="font-size:12px;width:100%">Open times on ${esc(ot.cal || 'your calendar')} · same as the CRM</div>` +
+    days.map(d => `<button data-day="${esc(d)}" class="${d===day?'on':''}">${esc(dl(d))}</button>`).join('') +
+    `<div style="flex-basis:100%;height:0"></div>` +
+    ot.slots[day].map(x => { const ms = Date.parse(x); return `<button data-at="${ms}" class="${ms===picked?'on':''}">${esc(new Date(ms).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }))}</button>`; }).join('');
+}
+function fillOpenTimes(box, picked, withQuick){
+  if (!box) return;
+  const fallback = msg => `<div class="muted" style="font-size:12px;width:100%">${esc(msg)} · pick a time below; it is checked against the calendar when it syncs.</div>` +
+    (withQuick ? `<button data-tmr="10">Tomorrow 10 am</button><button data-tmr="18">Tomorrow 6 pm</button><button data-days="2">In 2 days 6 pm</button>` : '');
+  const show = ot => { if (!box.isConnected) return; const h = openTimesHtml(ot, picked); box.innerHTML = h || fallback('No open times in the next 7 days on your calendar'); };
+  if (A.openTimes && Date.now() - A.openTimes.at < 120000) return show(A.openTimes);
+  box.innerHTML = '<span class="muted" style="font-size:12px">Reading open times\u2026</span>';
+  fetchOpenTimes().then(show).catch(e => { if (box.isConnected) box.innerHTML = fallback(String((e && e.message) || 'Open times not available').slice(0, 120)); });
+}
 const TERMINAL = new Set(['not_home','not_interested','do_not_knock']);   // v21: these save with ONE tap (Undo for 5 s)
 function setPending(st){ if (A.pendingStatus!==st) A.pendingWhen=null; A.pendingStatus=st; }
 function toastUndo(msg, onUndo){
@@ -1658,7 +1712,7 @@ async function signOut(){
   confirmBox('Sign out?', n ? ('You have '+n+' knock'+(n===1?'':'s')+' that have not synced yet. Get signal and tap Sync now first, or those knocks are lost.') : 'This clears the houses and your login from this phone.', go, n ? 'Sign out and lose them' : 'Sign out');
 }
 /* One appointment action at a time; on failure say so; only redraw the card if the rep is still on that house (v16) */
-async function apUpdate(p, ap, patch, okMsg, btn){
+async function apUpdate(p, ap, patch, okMsg, btn){ A.openTimes = null;   /* v22.19 */
   if (A.apBusy) return; A.apBusy=true; if (btn) btn.disabled=true;
   try {
     await DB.updateAppointment(ap.id, patch); await reload(); renderPins(); updateNext(); updateFollowBadge(); updateSyncPill();
@@ -1666,7 +1720,7 @@ async function apUpdate(p, ap, patch, okMsg, btn){
   } catch(e){ toast(/: 40[13] /.test(String(e && e.message)) ? 'Not saved · sign in again' : 'Not saved · no signal, try again'); }
   finally { A.apBusy=false; if (btn) btn.disabled=false; }
 }
-async function saveKnock(opts){
+async function saveKnock(opts){ A.openTimes = null;   /* v22.19 */
   const quick = !!(opts && opts.quick === true);   // v21: one-tap outcomes
   const p=A.sheetProp; const st=A.pendingStatus; if (!p||!st||A.savingKnock) return;
   if ((st==='callback'||st==='appointment') && !A.pendingWhen){ toast('Pick a time'); return; }
@@ -1728,12 +1782,13 @@ function compressImage(file, maxPx=1280, quality=0.72){
    FOLLOW-UPS
    ============================================================ */
 function followItems(){
-  const mineOnly = !isMgr();
+  /* v22.20 (P2409): a rep sees only the follow-ups and appointments they own (the territory no longer decides); managers see the team or only theirs */
+  const team = followTeam();
   const t0=startOfDay(now()), t1=t0+DAY;
-  const mine = p => !mineOnly || isMine(p) || inMyTerr(p);
+  const mine = p => team || isMine(p);
   const cb = A.props.filter(p => p.status==='callback' && p.callback_at && mine(p));
-  const openAp = p => { const a=apptOf(p); return a && (a.status==='scheduled'||a.status==='confirmed') ? a : null; };
-  const ap = A.props.filter(p => { const a=openAp(p); return a && (!mineOnly || a.user_id===A.me.id || mine(p)); });
+  const openAp = openApOf;
+  const ap = A.props.filter(p => { const a=openAp(p); return a && (team || apMine(a)); });
   const at = p => openAp(p).at;
   return {
     overdue: cb.filter(p=>p.callback_at<now()).sort((a,b)=>a.callback_at-b.callback_at),
@@ -1741,21 +1796,22 @@ function followItems(){
     apptsToday: ap.filter(p=>at(p)>=t0&&at(p)<t1).sort((a,b)=>at(a)-at(b)),
     upcoming: cb.filter(p=>p.callback_at>=t1&&p.callback_at<t1+7*DAY).sort((a,b)=>a.callback_at-b.callback_at),
     apptsUpcoming: ap.filter(p=>at(p)>=t1&&at(p)<t1+7*DAY).sort((a,b)=>at(a)-at(b)),
-    stale: A.props.filter(p=>p.status==='interested' && p.last_knock_at && now()-p.last_knock_at>2*DAY && (!mineOnly||isMine(p))).sort((a,b)=>a.last_knock_at-b.last_knock_at)
+    stale: A.props.filter(p=>p.status==='interested' && p.last_knock_at && now()-p.last_knock_at>2*DAY && mine(p)).sort((a,b)=>a.last_knock_at-b.last_knock_at)
   };
 }
 function updateFollowBadge(){ const f=followItems(); const n=f.overdue.length+f.today.length+f.apptsToday.length; const b=$('#followCnt'); b.hidden=!n; b.textContent=n; }
 function renderFollow(){
   const f=followItems(); const w=$('#followWrap');
-  const row = (p, when, label) => `<div class="item" data-open="${p.id}"><span class="sw" style="width:12px;height:12px;border-radius:50%;background:${S[p.status].color};flex:none"></span><div class="body"><div class="t">${esc(p.address)} <span class="muted" style="font-weight:400">· ${esc(ownerFirst(p))}</span></div><div class="s">${label} · ${esc(userName(p.last_knock_by))}${(()=>{ const k=A.knocks.filter(k=>k.property_id===p.id).reduce((a,k)=>!a||(k.created_at||0)>(a.created_at||0)?k:a,null); return k&&k.note?' · '+esc(k.note):''; })()}</div></div><span class="num" style="font-size:13px;font-weight:600;white-space:nowrap">${when}</span><button class="btn sm rowmap" data-map="${p.id}" aria-label="Show on map">📍</button></div>`;
+  const row = (p, when, label) => `<div class="item" data-open="${p.id}"><span class="sw" style="width:12px;height:12px;border-radius:50%;background:${S[p.status].color};flex:none"></span><div class="body"><div class="t">${esc(p.address)} <span class="muted" style="font-weight:400">· ${esc(ownerFirst(p))}</span></div><div class="s">${label} · <b class="fu-owner">${esc(ownerName(p.last_knock_by))}${isMine(p)?' (you)':''}</b>${(()=>{ const k=A.knocks.filter(k=>k.property_id===p.id).reduce((a,k)=>!a||(k.created_at||0)>(a.created_at||0)?k:a,null); return k&&k.note?' · '+esc(k.note):''; })()}</div></div><span class="num" style="font-size:13px;font-weight:600;white-space:nowrap">${when}</span><button class="btn sm rowmap" data-map="${p.id}" aria-label="Show on map">📍</button></div>`;
   const sec = (title, arr, fn, empty) => `<div class="card"><div class="row between" style="margin-bottom:4px"><h3 style="font-size:18px">${title}</h3><span class="muted num">${arr.length}</span></div><div class="list">${arr.length?arr.map(fn).join(''):`<div class="muted" style="font-size:13px;padding:8px 0">${empty}</div>`}</div></div>`;
-  const mineOnly = !isMgr();
-  const myAppts = A.appts.filter(a => !mineOnly || a.user_id===A.me.id);
+  const team = followTeam();
+  const myAppts = A.appts.filter(a => team || apMine(a));
   const needs = myAppts.filter(a => (a.status==='scheduled'||a.status==='confirmed') && a.at < now()-30*60000).sort((a,b)=>b.at-a.at);
   const recent = myAppts.filter(a => (a.status==='held'||a.status==='no_show'||a.status==='cancelled') && a.updated_at > now()-7*DAY).sort((a,b)=>b.updated_at-a.updated_at).slice(0,8);
-  const arow = (a, when) => { const p=byId(A.props,a.property_id); if (!p) return ''; return `<div class="item" data-open="${p.id}"><span class="sw" style="width:12px;height:12px;border-radius:50%;background:var(--s-appointment);flex:none"></span><div class="body"><div class="t">${esc(p.address)} <span class="muted" style="font-weight:400">· ${esc(ownerFirst(p))}</span></div><div class="s">${esc(userName(a.user_id))}${a.note?' · '+esc(a.note):''}</div></div><div style="text-align:right"><div class="num" style="font-size:13px;font-weight:600;white-space:nowrap">${when}</div>${apptChip(a)}</div><button class="btn sm rowmap" data-map="${p.id}" aria-label="Show on map">📍</button></div>`; };
+  const arow = (a, when) => { const p=byId(A.props,a.property_id); if (!p) return ''; return `<div class="item" data-open="${p.id}"><span class="sw" style="width:12px;height:12px;border-radius:50%;background:var(--s-appointment);flex:none"></span><div class="body"><div class="t">${esc(p.address)} <span class="muted" style="font-weight:400">· ${esc(ownerFirst(p))}</span></div><div class="s"><b class="fu-owner">${esc(ownerName(a.user_id))}${apMine(a)?' (you)':''}</b>${a.note?' · '+esc(a.note):''}</div></div><div style="text-align:right"><div class="num" style="font-size:13px;font-weight:600;white-space:nowrap">${when}</div>${apptChip(a)}</div><button class="btn sm rowmap" data-map="${p.id}" aria-label="Show on map">📍</button></div>`; };
   w.innerHTML = `<div class="stack">
     <div class="row between"><h2>Follow-ups</h2><span class="muted" style="font-size:13px">${fmtDate(now())}</span></div>
+    ${isMgr()?`<div class="row" id="fuScope" style="gap:8px;flex-wrap:wrap"><button class="chip${team?'':' on'}" data-fscope="mine">Mine</button><button class="chip${team?' on':''}" data-fscope="team">Team</button><span class="muted" style="font-size:12px">${team?'Every rep\'s follow-ups, with who owns each':'Only the ones you set'}</span></div>`:''}
     ${needs.length?sec('<span style="color:var(--warn)">Appointments needing an outcome</span>', needs, a=>arow(a, fmtDT(a.at)), ''):''}
     ${f.overdue.length?sec('<span style="color:var(--bad)">Overdue follow-ups</span>', f.overdue, p=>row(p, fmtRel(p.callback_at), 'Follow-up was '+fmtDT(p.callback_at)), ''):''}
     ${sec('Appointments today', f.apptsToday.map(p=>apptOf(p)).filter(Boolean), a=>arow(a, fmtTime(a.at)), 'No appointments today.')}
@@ -1764,7 +1820,7 @@ function renderFollow(){
     ${(()=>{ const items = f.upcoming.map(p=>({p,t:p.callback_at,ap:false})).concat(f.apptsUpcoming.map(p=>({p,t:apptOf(p).at,ap:true}))).sort((a,b)=>a.t-b.t); return sec('Next 7 days', items, x=>row(x.p, fmtDT(x.t), x.ap?'Appt · '+APPT_LABEL[apptOf(x.p).status]:'Follow-up'), 'Nothing scheduled.'); })()}
     ${recent.length?sec('Recent appointment outcomes', recent, a=>arow(a, fmtDate(a.at)), ''):''}
   </div>`;
-  w.onclick = e => { const m=e.target.closest('[data-map]'); if (m){ e.stopPropagation(); showOnMap(m.dataset.map); return; } const r=e.target.closest('[data-open]'); if (r) openSheet(r.dataset.open); };
+  w.onclick = e => { const fs=e.target.closest('[data-fscope]'); if (fs){ A.followScope = fs.dataset.fscope; try { localStorage.setItem('doorboss.followscope.v1', A.followScope); } catch(x){} renderFollow(); updateFollowBadge(); return; } const m=e.target.closest('[data-map]'); if (m){ e.stopPropagation(); showOnMap(m.dataset.map); return; } const r=e.target.closest('[data-open]'); if (r) openSheet(r.dataset.open); };
 }
 
 /* ============================================================
@@ -2382,15 +2438,15 @@ async function remind(key, title, body, propertyId){
 }
 function reminderTick(){
   if (!A.me) return;
-  const t=now(); const mineOnly = !isMgr();
+  const t=now(); const team = followTeam();   // v22.20: reps = own only; managers = the Follow-ups switch
   for (const p of A.props){
-    if (p.status==='callback' && p.callback_at && (!mineOnly || isMine(p))){
+    if (p.status==='callback' && p.callback_at && (team || isMine(p))){
       const dt=p.callback_at-t; if (dt>0 && dt<=15*60000) remind('cb:'+p.id+':'+p.callback_at, 'Follow-up in '+Math.round(dt/60000)+' min', p.address+' · '+ownerFirst(p), p.id);
       if (dt<0 && dt>-5*60000) remind('cbd:'+p.id+':'+p.callback_at, 'Follow-up is now', p.address+' · '+ownerFirst(p), p.id);
     }
   }
   for (const a of A.appts){
-    if ((a.status==='scheduled'||a.status==='confirmed') && (!mineOnly || a.user_id===A.me.id)){
+    if ((a.status==='scheduled'||a.status==='confirmed') && (team || apMine(a))){
       const p=byId(A.props,a.property_id); if (!p) continue; const dt=a.at-t;
       if (dt>0 && dt<=60*60000) remind('ap:'+a.id+':'+a.at, 'Appointment in '+Math.round(dt/60000)+' min', p.address+' · '+ownerFirst(p), p.id);
       if (dt<-45*60000 && dt>-50*60000) remind('apo:'+a.id, 'Log the outcome', p.address+' — held, no-show, or reschedule?', p.id);
@@ -4016,15 +4072,16 @@ window.CW_DECKS = [
       const b = e.target.closest('[data-bulk]'); if (!b) return; const st = b.dataset.bulk;
       if (st === 'done') { A.selMode = false; clearSel(); filterChips(); return; }
       const ids = [...A.sel]; if (!ids.length) return; b.disabled = true;
-      let n = 0;
+      let n = 0, skipped = 0;
       for (const id of ids) {
         const p = byId(A.props, id); if (!p) continue;
+        if (typeof heldByOther === 'function' && heldByOther(p)) { skipped++; continue; }   /* v22.20 (P2409): another rep's open follow-up/appointment is theirs */
         try { await DB.addKnock({ property_id: p.id, user_id: A.me.id, status: st, note: '', lat: A.myPos ? A.myPos[0] : null, lng: A.myPos ? A.myPos[1] : null, accuracy_m: A.gpsAcc || null, callback_at: null, appointment_at: null, text_ok: false, source: 'door', photos: [] }); n++; } catch (x) {}
       }
       A.props = await DB.listProperties(); A.knocks = await DB.listKnocks(); normalizeData();
       renderPins(); updateNext(); updateFollowBadge(); updateSyncPill(); try { flushQueue(); } catch (x) {}
       A.selMode = false; clearSel(); filterChips();
-      T(n + (n === 1 ? ' house' : ' houses') + ' marked ' + (st === 'not_home' ? 'not home' : 'not interested') + (A.online ? '' : ' · will sync when you have signal'));
+      T(n + (n === 1 ? ' house' : ' houses') + ' marked ' + (st === 'not_home' ? 'not home' : 'not interested') + (skipped ? ' · ' + skipped + ' skipped (another rep\'s follow-up or appointment)' : '') + (A.online ? '' : ' · will sync when you have signal'));
     }
 
     /* ---------- B6 let the screen sleep when idle ---------- */
