@@ -711,6 +711,7 @@ const DB = (() => {
   let queue = [];
   let flushing = null;
   let refreshing = false, lastSentAt = 0;
+  let quickBoot = false;   // v22.22 (P2448): true while the app opens from the saved copy: the first reload does not wait on the network
   const held = new Set();   // v21: knocks waiting out their 5-second Undo window are not sent yet
   const KKEY = 'doorboss.knocks.v1';   // recent knocks kept on the phone under their own key (a quota error can't take the houses with it)
 
@@ -724,7 +725,13 @@ const DB = (() => {
   })();
   let idbOK = false, propsT = null;
   const cacheSnapshot = withProps => { const o = { terrs:cache.terrs, users:cache.users, me:cache.me, goals:cache.goals, settings:cache.settings, appts:cache.appts||[] }; if (withProps){ o.props = cache.props.filter(p => p && !p.virtual); o.propsSince = cache.propsSince; } return o; };
-  function savePropsNow(){ clearTimeout(propsT); propsT = null; if (!idbOK) return; IDB.set('props', { props:cache.props.filter(p => p && !p.virtual), propsSince:cache.propsSince, at:Date.now() }).catch(() => { idbOK = false; try { localStorage.setItem(CKEY, JSON.stringify(cacheSnapshot(true))); } catch(e){} }); }
+  /* v22.22 (P2448): a phone that cannot keep the house list re-downloads every house on each open (136K houses = ~116 MB): never silent */
+  let saveFailShown = false;
+  function saveFail(err){ const msg = String((err && (err.name || err.message)) || err || 'unknown').slice(0, 120);
+    try { console.warn('DoorBoss: this phone could not save the house list (' + cache.props.length + ' houses):', err); } catch(e){}
+    try { localStorage.setItem('doorboss.savefail.v1', JSON.stringify({ at: new Date().toISOString(), houses: cache.props.length, error: msg })); } catch(e){}
+    if (!saveFailShown){ saveFailShown = true; try { toast('This phone could not save the house list, so the next open will be slow. Free up phone storage.'); } catch(e){} } }
+  function savePropsNow(){ clearTimeout(propsT); propsT = null; if (!idbOK) return; IDB.set('props', { props:cache.props.filter(p => p && !p.virtual), propsSince:cache.propsSince, at:Date.now() }).then(() => { try { localStorage.removeItem('doorboss.savefail.v1'); } catch(e){} }).catch(err => { idbOK = false; try { localStorage.setItem(CKEY, JSON.stringify(cacheSnapshot(true))); } catch(e){ saveFail(err || e); try { localStorage.setItem(CKEY, JSON.stringify(cacheSnapshot(false))); } catch(e2){} } }); }
   function savePropsSoon(){ if (!idbOK || propsT) return; propsT = setTimeout(savePropsNow, 20000); }   // knocks are already safe in the queue; houses can wait
   try { addEventListener('pagehide', savePropsNow); document.addEventListener('visibilitychange', () => { if (document.hidden) savePropsNow(); }); } catch(e){}
   async function loadLocal(){ try { queue = JSON.parse(localStorage.getItem(QKEY) || '[]'); } catch(e){ queue=[]; } try { const c = JSON.parse(localStorage.getItem(CKEY) || 'null'); if (c) cache = Object.assign(cache, c); } catch(e){} try { const kk = JSON.parse(localStorage.getItem(KKEY) || 'null'); if (kk && Array.isArray(kk.knocks)) cache.knocks = kk.knocks; } catch(e){}
@@ -739,7 +746,7 @@ const DB = (() => {
       localStorage.setItem(QKEY, JSON.stringify(queue));
     } catch(e){ try { toast('Phone storage is full: connect and sync now'); } catch(e2){} }
   }
-  function saveCache(){ try { localStorage.setItem(CKEY, JSON.stringify(cacheSnapshot(!idbOK))); } catch(e){} try { localStorage.setItem(KKEY, JSON.stringify({ knocks: (cache.knocks||[]).slice(-1500) })); } catch(e){} savePropsSoon(); }
+  function saveCache(){ try { localStorage.setItem(CKEY, JSON.stringify(cacheSnapshot(!idbOK))); } catch(e){ if (!idbOK && cache.props.length){ saveFail(e); try { localStorage.setItem(CKEY, JSON.stringify(cacheSnapshot(false))); } catch(e2){} } } try { localStorage.setItem(KKEY, JSON.stringify({ knocks: (cache.knocks||[]).slice(-1500) })); } catch(e){} savePropsSoon(); }
   // queued (unsynced) knocks must keep showing after any reload of houses or knocks (I2)
   function reapplyQueued(){ const have = new Set(cache.knocks.map(k => k.client_id)); for (const q of queue){ if (q.type!=='knock') continue; const k = normKnock(q.body); if (!have.has(q.body.client_id)) applyKnockLocally(k); else applyToProp(k); } }   // v22: houses load from a lazily-saved copy, so even knocks already in history must be laid back over them
   const maxStamp = (rows, f) => rows.reduce((m, x) => (x && x[f] && (!m || x[f] > m)) ? x[f] : m, null);
@@ -771,6 +778,35 @@ const DB = (() => {
   return {
     async init(){
       await loadLocal();
+      /* v22.22 (P2448): with a saved copy (houses + who I am) the app opens from it now; the network part runs in the background */
+      if (cache.me && cache.props.length){
+        quickBoot = true; refreshing = true;
+        this.bgSync = (async () => {
+          const t0 = Date.now();
+          try {
+            const [me, users, settings, goals] = await Promise.all([api('GET','/me'), api('GET','/users'), api('GET','/settings'), api('GET','/goals')]);
+            const pSince = cache.propsSince;
+            const props = await api('GET', '/properties' + (pSince ? '?since='+encodeURIComponent(pSince) : ''), null, pSince ? 45000 : 120000);
+            const terrs = (await api('GET','/territories')).map(normTerr);
+            const from = new Date(Date.now() - 35*86400000).toISOString();
+            const knocks = (await api('GET', `/knocks?from=${encodeURIComponent(from)}`)).map(normKnock);
+            cache.me = me; cache.users = users; cache.settings = settings; cache.goals = goals; cache.terrs = terrs;
+            if (lastSentAt < t0){   // one of our knocks went out meanwhile: leave houses/knocks to the next refresh (same rule as refresh())
+              if (pSince) mergeBy(cache.props, props.map(normProp), x => x.id); else cache.props = props.map(normProp);
+              cache.propsSince = maxStamp(props, 'updated_at') || pSince || null;
+              cache.knocks = knocks;
+            }
+            reapplyQueued(); saveCache(); savePropsNow();
+            return { ok: true };
+          } catch(e){
+            if (/: 40[13] /.test(String(e && e.message))) return { auth: e };
+            return { offline: true, error: String(e && e.message || e).slice(0, 200) };
+          } finally { quickBoot = false; refreshing = false; }
+        })();
+        reapplyQueued();
+        return;
+      }
+      this.bgSync = null;
       try {
         [cache.me, cache.users, cache.settings, cache.goals] = await Promise.all([api('GET','/me'), api('GET','/users'), api('GET','/settings'), api('GET','/goals')]);
         const props = await api('GET', '/properties' + (cache.propsSince ? '?since='+encodeURIComponent(cache.propsSince) : ''), null, cache.propsSince ? 45000 : 120000);   // first download of a big list can take a while
@@ -830,7 +866,7 @@ const DB = (() => {
     /* v22.13: the Team date bar asked for days older than the 35 the phone holds: fetch them once and keep them for this session */
     async loadHistory(fromIso){ const ks = (await api('GET', `/knocks?from=${encodeURIComponent(fromIso)}`)).map(normKnock); mergeBy(cache.knocks, ks, x => x.client_id || x.id); if (!cache.histFrom || fromIso < cache.histFrom) cache.histFrom = fromIso; return ks.length; },
     async listAppointments(){
-      try { cache.appts = (await api('GET', `/appointments?from=${encodeURIComponent((d35 => cache.histFrom && cache.histFrom < d35 ? cache.histFrom : d35)(new Date(Date.now()-35*86400000).toISOString()))}`)).map(a => Object.assign({}, a, { at:ts(a.at), created_at:ts(a.created_at), updated_at:ts(a.updated_at) })); saveCache(); } catch(e){}
+      if (!quickBoot) try { cache.appts = (await api('GET', `/appointments?from=${encodeURIComponent((d35 => cache.histFrom && cache.histFrom < d35 ? cache.histFrom : d35)(new Date(Date.now()-35*86400000).toISOString()))}`)).map(a => Object.assign({}, a, { at:ts(a.at), created_at:ts(a.created_at), updated_at:ts(a.updated_at) })); saveCache(); } catch(e){}
       const base = cache.appts || [];
       // a booking still waiting to sync shows as a provisional appointment (no actions) so it never vanishes offline
       const prov = queue.filter(q => q.type==='knock' && q.body.status==='appointment' && q.body.appointment_at).map(q => ({ id:'pending:'+q.body.client_id, property_id:q.body.property_id, user_id:q.body.user_id, at:ts(q.body.appointment_at), status:'scheduled', created_at:ts(q.body.created_at), updated_at:ts(q.body.created_at), note:q.body.note||null, pending:true }));
@@ -856,7 +892,7 @@ const DB = (() => {
     async deleteTerritory(id){ await api('DELETE','/territories/'+encodeURIComponent(id)); cache.terrs = cache.terrs.filter(t=>t.id!==id); cache.props.forEach(p=>{ if (p.territory_id===id) p.territory_id=null; }); saveCache(); },
     async heartbeat(pos){ try { await api('POST','/heartbeat', Object.assign({}, pos, { fix_at: iso(pos.fix_at), accuracy: pos.accuracy_m, trail: (pos.trail||[]).map(t => Object.assign({}, t, { at: iso(t.at) })) })); } catch(e){ /* drop silently; next beat will land */ } },
     async listPositionHistory(user_id, dayT){ try { const d=new Date(dayT); const day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); return (await api('GET', `/positions/${encodeURIComponent(user_id)}?day=${day}`)).map(x=>Object.assign({}, x, { at:ts(x.at) })); } catch(e){ return []; } },
-    async listPositions(){ try { cache.positions = (await api('GET','/positions')).map(normPos); } catch(e){} return cache.positions; },
+    async listPositions(){ if (!quickBoot) try { cache.positions = (await api('GET','/positions')).map(normPos); } catch(e){} return cache.positions; },
     async sendMessage(m){ m.id = 'm'+Math.random().toString(36).slice(2,10); queue.push({ type:'message', body:m }); saveQueue(); return m; },
     async listMessages(property_id){ try { return await api('GET','/messages?property='+encodeURIComponent(property_id)); } catch(e){ return []; } },
     async flushQueue(){
@@ -937,8 +973,12 @@ const ownerName = who => { if (who==null || String(who).trim()==='') return 'No 
 const openApOf = p => { const a = apptOf(p); return a && (a.status==='scheduled' || a.status==='confirmed') ? a : null; };
 const apMine = a => !!a && (isMe(a.user_id) || isMe(a.closer_id));
 /* a house holding ANOTHER rep's open follow-up or appointment: never this rep's Knock next, route stop or bulk mark (an owner-less one is free) */
-const heldByOther = p => { if (!p || !A.me) return false; const a = openApOf(p);
+/* v22.22 (P2448): property ids that have an appointment, rebuilt when the appointment list changes; heldByOther checks status first */
+let apIdxOf = null, apIdxLen = -1, apIdxSet = null;
+const apHouses = () => { const L = A.appts || []; if (L !== apIdxOf || L.length !== apIdxLen){ apIdxOf = L; apIdxLen = L.length; apIdxSet = new Set(L.map(a => a && a.property_id)); } return apIdxSet; };
+const heldByOther = p => { if (!p || !A.me) return false;
   if (p.status==='callback') return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
+  const a = (p.appointment_id || apHouses().has(p.id)) ? openApOf(p) : null;
   if (a) return !apMine(a);
   if (p.status==='appointment') return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
   return false; };
@@ -2472,6 +2512,12 @@ async function start(snap){
   await reload();
   initMap(); applyRole(); gpsConsentThenStart();
   await updateSyncPill();
+  if (DB.bgSync) DB.bgSync.then(async r => {   /* v22.22 (P2448): opened from the saved copy; now merge what the server sent */
+    if (r && r.auth){ showAuthWall(r.auth); return; }
+    if (!r || !r.ok) return;
+    try { await reload(); renderTerritories(); renderPins(); updateNext(); updateFollowBadge(); await updateSyncPill(); if (A.view==='follow') renderFollow(); }
+    catch(e){ console.warn('DoorBoss: redraw after the background refresh failed', e); }
+  });
   if (snap && snap.repId) A.repId = snap.repId;
   if (snap && snap.view) showView(snap.view==='rep' && !A.repId ? 'team' : snap.view);
   setInterval(heartbeat, CONFIG.heartbeatMs); setInterval(pollTeam, CONFIG.teamPollMs); setInterval(()=>{ flushQueue(); }, CONFIG.queueFlushMs);
