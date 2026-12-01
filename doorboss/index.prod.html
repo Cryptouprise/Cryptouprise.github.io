@@ -780,7 +780,7 @@ const DB = (() => {
   let bootMode = 'full';
   const HOUSE_STATE = ['status','last_knock_at','last_knock_by','callback_at','appointment_at','appointment_id'];
   function decodeHouses(b){ const out = []; const cols = (b && b.cols) || [], dict = (b && b.dict) || {};
-    for (const row of ((b && b.rows) || [])){ const o = { _slim: 1 }; for (let i = 0; i < cols.length; i++){ const c = cols[i]; let v = row[i]; if (v != null && dict[c]) v = dict[c][v]; o[c] = v; } out.push(normProp(o)); }
+    for (const row of ((b && b.rows) || [])){ if (!Array.isArray(row)) continue; const o = { _slim: 1 }; for (let i = 0; i < cols.length; i++){ const c = cols[i]; let v = row[i]; if (v != null && dict[c]) v = dict[c][v]; o[c] = v; } if (o.id == null || o.id === '') continue; out.push(normProp(o)); }   // v22.27: a row with no id is never a house
     return out; }
   function newerLocal(old, x){ return !!(old && old.last_knock_at && (!x.last_knock_at || old.last_knock_at > x.last_knock_at)); }
   function mergeHouses(list, fresh){ const idx = new Map(list.map((x,i) => [x.id, i]));
@@ -799,6 +799,32 @@ const DB = (() => {
     for (const t of mine.concat(real)){ const c = ctr(t); if (c) out.push(c); }
     return out.slice(0, 3);
   }
+  /* v22.27 (P2448): refill an old / partial saved copy through /houses instead of one huge /properties download */
+  const STALE_MS = 2*86400000;
+  const staleSince = s => !s || !(Date.now() - new Date(s).getTime() <= STALE_MS);
+  async function refillHouses(self){
+    const n = {}; for (const p of cache.props) if (p.state) n[p.state] = (n[p.state] || 0) + 1;
+    const st = Object.keys(n).sort((a, b) => n[b] - n[a])[0] || null;
+    const code = /^[A-Z]{2}$/.test(st || '') ? st : 'NV';
+    const seen = new Set(); let done = 0; areaPend = { stamp: null };   // areaPend: adding a house meanwhile neither moves propsSince nor asks since=null
+    try {
+      for (const q of [code, '-' + code]){ let after = '';
+        for (let i = 0; i < 200; i++){   // the server sends 5,000 per call (gk 12/01): 200 calls = 1,000,000 houses per pass
+          const b = await api('GET', `/houses?state=${encodeURIComponent(q)}` + (after ? `&after=${encodeURIComponent(after)}` : ''), null, 90000);
+          if (!b || !Array.isArray(b.rows) || !Array.isArray(b.cols) || !b.cols.includes('id')) throw new Error('houses: not the /houses shape');
+          const rows = decodeHouses(b); for (const x of rows) seen.add(x.id);
+          mergeHouses(cache.props, rows); reapplyQueued();
+          if (b.stamp && (!areaPend.stamp || b.stamp < areaPend.stamp)) areaPend.stamp = b.stamp;   // oldest stamp: later deltas miss nothing
+          if (typeof self.onHouses === 'function') { try { self.onHouses(); } catch(e){} }
+          if (!b.next){ done++; break; } after = b.next;
+        } }
+      if (done !== 2) return { partial: true };   // keep the old stamp: the next open refills again
+      const since = areaPend.stamp ? ts(areaPend.stamp) : null;
+      cache.props = cache.props.filter(x => seen.has(x.id) || (since && x.updated_at && ts(x.updated_at) > since));   // gone from the server = gone here (a house added meanwhile stays)
+      cache.propsSince = areaPend.stamp || null;
+      return { partial: false };
+    } finally { areaPend = null; }
+  }
   async function areaFirst(self){
     let terrs; try { terrs = (await api('GET','/territories')).map(normTerr); } catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; return false; }
     let got = null, stamp = null;
@@ -806,7 +832,7 @@ const DB = (() => {
       const dLat = 2.5/111, dLng = 2.5/(111*Math.cos(c[0]*Math.PI/180));
       let b; try { b = await api('GET', '/houses?box=' + [c[0]-dLat, c[1]-dLng, c[0]+dLat, c[1]+dLng].map(v => v.toFixed(5)).join(','), null, 30000); }
       catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; return false; }   // no /houses on this portal yet: the full download
-      if (!b || !Array.isArray(b.rows)) return false;
+      if (!b || !Array.isArray(b.rows) || !Array.isArray(b.cols) || !b.cols.includes('id')) return false;   // v22.27 (t49): not the /houses shape = the full download
       const rows = decodeHouses(b); if (rows.length){ got = rows; stamp = b.stamp || null; break; }
     }
     if (!got) return false;
@@ -822,7 +848,7 @@ const DB = (() => {
         const code = /^[A-Z]{2}$/.test(st || '') ? st : 'NV';   // the route takes US state codes only; NV + '-NV' still covers every house
         let done = 0;
         for (const q of [code, '-' + code]){ let after = '';
-          for (let i = 0; i < 40; i++){
+          for (let i = 0; i < 200; i++){   // v22.27: 5,000 per call now (gk 12/01): 200 calls = 1,000,000 houses per pass
             const b = await api('GET', `/houses?state=${encodeURIComponent(q)}` + (after ? `&after=${encodeURIComponent(after)}` : ''), null, 90000);
             mergeHouses(cache.props, decodeHouses(b)); reapplyQueued();
             if (b.stamp && (!areaPend.stamp || b.stamp < areaPend.stamp)) areaPend.stamp = b.stamp;   // oldest stamp: later deltas miss nothing
@@ -831,11 +857,11 @@ const DB = (() => {
           } }
         if (done === 2) cache.propsSince = areaPend.stamp;   // both passes complete: only now may later opens ask for changes only
         saveCache(); savePropsNow();
-        return { ok: true, partial: done !== 2 };
+        return { ok: true, partial: done !== 2, path: done === 2 ? 'area' : 'area-pt' };
       } catch(e){
         if (/: 40[13] /.test(String(e && e.message))) return { auth: e };
         saveCache(); savePropsNow();
-        return { offline: true, error: String(e && e.message || e).slice(0, 200) };
+        return { offline: true, path: 'area', error: String(e && e.message || e).slice(0, 200) };
       } finally { quickBoot = false; refreshing = false; areaPend = null; }
     })();
     saveCache();
@@ -849,29 +875,45 @@ const DB = (() => {
       if (cache.me && cache.props.length){
         quickBoot = true; refreshing = true; bootMode = 'saved';
         this.bgSync = (async () => {
-          const t0 = Date.now();
+          const t0 = Date.now(); let path = '';
           try {
             const [me, users, settings, goals] = await Promise.all([api('GET','/me'), api('GET','/users'), api('GET','/settings'), api('GET','/goals')]);
-            const pSince = cache.propsSince;
-            const props = await api('GET', '/properties' + (pSince ? '?since='+encodeURIComponent(pSince) : ''), null, pSince ? 45000 : 120000);
+            const pSince = cache.propsSince; let props = null;
+            /* v22.27 (P2448): changes-only download only for a recent stamp; an old or partial copy, or a failed since=, is refilled via /houses */
+            if (!staleSince(pSince)){
+              try { props = await api('GET', '/properties?since='+encodeURIComponent(pSince), null, 45000); path = 'since'; }
+              catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; props = null; path = 'sf+'; }
+            }
+            if (props === null){
+              path = (path === 'sf+' ? 'sf+' : '') + 'refill';   // set first: a refill cut off by the network reports 'offline refill'
+              try { const r = await refillHouses(this); if (r.partial) path += '-pt'; }
+              catch(e){ const m = String(e && e.message);
+                if (/: 40[13] /.test(m) || !/: 404 |not the \/houses shape/.test(m)) throw e;   // offline etc.: the catch below
+                props = await api('GET', '/properties', null, 120000); path = 'full'; }   // old portal without /houses
+            }
+            const delta = path === 'since';
             const terrs = (await api('GET','/territories')).map(normTerr);
             const from = new Date(Date.now() - 35*86400000).toISOString();
             const knocks = (await api('GET', `/knocks?from=${encodeURIComponent(from)}`)).map(normKnock);
             cache.me = me; cache.users = users; cache.settings = settings; cache.goals = goals; cache.terrs = terrs;
-            if (lastSentAt < t0){   // one of our knocks went out meanwhile: leave houses/knocks to the next refresh (same rule as refresh())
-              if (pSince) mergeBy(cache.props, props.map(normProp), x => x.id); else cache.props = props.map(normProp);
-              cache.propsSince = maxStamp(props, 'updated_at') || pSince || null;
+            if (props === null){ if (lastSentAt < t0) cache.knocks = knocks; }   // v22.27: refilled through /houses (merged as it came)
+            else if (lastSentAt < t0){   // one of our knocks went out meanwhile: leave houses/knocks to the next refresh (same rule as refresh())
+              if (delta) mergeBy(cache.props, props.map(normProp), x => x.id); else cache.props = props.map(normProp);
+              cache.propsSince = maxStamp(props, 'updated_at') || (delta ? pSince : null) || null;
               cache.knocks = knocks;
-            } else if (!pSince){   /* v22.26 (P2448 gk): a FULL download (saved list was partial) is never thrown away because one of our
+            } else if (!delta){   /* v22.26 (P2448 gk): a FULL download (saved list was partial) is never thrown away because one of our
                                       knocks went out meanwhile: merge it, a newer knock on this phone wins (same rule as the first-open fill) */
-              mergeHouses(cache.props, props.map(normProp));
+              const mine = new Map(cache.props.map(x => [x.id, x]));   // v22.27 (gk 2xx+143b): the fresh list is the base (a house removed on the
+              cache.props = props.map(normProp).map(x => { const o = mine.get(x.id); if (!newerLocal(o, x)) return x;   // server goes away); only
+                const m = Object.assign({}, x); for (const k of HOUSE_STATE) m[k] = o[k]; return m; });                   // a newer knock here is kept
               cache.propsSince = maxStamp(props, 'updated_at') || null;
             }
             reapplyQueued(); saveCache(); savePropsNow();
-            return { ok: true };
+            return { ok: true, path };
           } catch(e){
             if (/: 40[13] /.test(String(e && e.message))) return { auth: e };
-            return { offline: true, error: String(e && e.message || e).slice(0, 200) };
+            saveCache(); savePropsNow();   // v22.27: what a refill brought before it stopped is kept (the old stamp stays)
+            return { offline: true, path: path || 'start', error: String(e && e.message || e).slice(0, 200) };
           } finally { quickBoot = false; refreshing = false; }
         })();
         reapplyQueued();
@@ -904,6 +946,10 @@ const DB = (() => {
       try {
         const t0 = Date.now(); const pSince = cache.propsSince;
         const from = new Date(t0 - 6*3600000).toISOString();
+        if (staleSince(pSince)){   // v22.27 (P2448): old or partial list = refill via /houses; an old portal (404) falls through to the old way
+          let r = null; try { r = await refillHouses(this); } catch(e){ if (!/: 404 |not the \/houses shape/.test(String(e && e.message))) throw e; }
+          if (r){ const knocks = await api('GET', `/knocks?from=${encodeURIComponent(from)}`); if (lastSentAt < t0) mergeBy(cache.knocks, knocks.map(normKnock), x => x.client_id || x.id); reapplyQueued(); saveCache(); savePropsNow(); return; }
+        }
         const [props, knocks] = await Promise.all([api('GET','/properties' + (pSince ? '?since='+encodeURIComponent(pSince) : '')), api('GET', `/knocks?from=${encodeURIComponent(from)}`)]);
         if (lastSentAt >= t0) return;
         if (pSince) mergeBy(cache.props, props.map(normProp), x => x.id); else cache.props = props.map(normProp);
@@ -922,10 +968,10 @@ const DB = (() => {
     async getProperty(id){ return cache.props.find(p => p.id===id); },
     async upsertProperties(list){
       const res = await api('POST','/properties', list.map(p => Object.assign({}, p, { created_at: iso(p.created_at) })));
-      const since = cache.propsSince || (areaPend && areaPend.stamp) || new Date(Date.now() - 120000).toISOString();   // v22.26: never since=null
+      const since = (!staleSince(cache.propsSince) && cache.propsSince) || (areaPend && areaPend.stamp) || new Date(Date.now() - 120000).toISOString();   // v22.26: never since=null; v22.27: never an old one
       const fresh = (await api('GET', '/properties?since='+encodeURIComponent(since))).map(normProp);
       for (const p of fresh){ const i=cache.props.findIndex(x=>x.id===p.id); if (i>=0) cache.props[i]=p; else cache.props.push(p); }
-      if (!areaPend && cache.propsSince) cache.propsSince = maxStamp(fresh, 'updated_at') || cache.propsSince; reapplyQueued(); saveCache();
+      if (!areaPend && !staleSince(cache.propsSince)) cache.propsSince = maxStamp(fresh, 'updated_at') || cache.propsSince;   // v22.27: an old stamp waits for the refill reapplyQueued(); saveCache();
       return { added: res.added, updated: res.updated };
     },
     async addKnock(k){
@@ -2599,7 +2645,7 @@ async function start(snap){
   const stopMark = () => { document.removeEventListener('visibilitychange', markAway); window.removeEventListener('pagehide', markAway); };
   try { await DB.init(); } catch(e){ stopMark(); bootNote.remove(); console.error('DoorBoss boot failed:', e); showAuthWall(e); return; }
   stopMark(); if (hiddenDuringLoad) { try { localStorage.removeItem('doorboss.openabandon.v1'); } catch(e){} }   /* he came back and it finished: not abandoned */
-  const openDiag = { build: 'v22.26', open_ms: Date.now() - openT0, from_saved: DB.bootMode === 'saved', boot_mode: DB.bootMode, houses_at_open: DB.diagInfo().houses, hidden_during_load: hiddenDuringLoad, prev_abandon: prevAbandon };
+  const openDiag = { build: 'v22.27', open_ms: Date.now() - openT0, from_saved: DB.bootMode === 'saved', boot_mode: DB.bootMode, houses_at_open: DB.diagInfo().houses, hidden_during_load: hiddenDuringLoad, prev_abandon: prevAbandon };
   bootNote.remove();
   await reload();
   initMap(); applyRole(); gpsConsentThenStart();
@@ -2612,7 +2658,7 @@ async function start(snap){
     if (await DB.clientDiag(d) && openDiag.prev_abandon) { try { localStorage.removeItem('doorboss.openabandon.v1'); } catch(e){} }
   };
   const diagDelay = (typeof window.DOORBOSS_DIAG_DELAY_MS === 'number') ? window.DOORBOSS_DIAG_DELAY_MS : 20000;
-  if (DB.bgSync) { const bgT0 = Date.now(); DB.bgSync.then(r => ({ bg_ms: Date.now() - bgT0, bg_result: r && r.ok ? 'ok' : r && r.auth ? 'auth' : 'offline' }), () => ({ bg_ms: Date.now() - bgT0, bg_result: 'error' })).then(bg => setTimeout(() => sendDiag(bg), diagDelay)); }
+  if (DB.bgSync) { const bgT0 = Date.now(); DB.bgSync.then(r => ({ bg_ms: Date.now() - bgT0, bg_result: (r && r.ok ? 'ok' : r && r.auth ? 'auth' : 'offline') + (r && r.path ? ' ' + r.path : '') }), () => ({ bg_ms: Date.now() - bgT0, bg_result: 'error' })).then(bg => setTimeout(() => sendDiag(bg), diagDelay)); }
   else setTimeout(() => sendDiag(null), diagDelay);
   if (DB.bgSync) DB.bgSync.then(async r => {   /* v22.22 (P2448): opened from the saved copy; now merge what the server sent */
     if (r && r.auth){ showAuthWall(r.auth); return; }
