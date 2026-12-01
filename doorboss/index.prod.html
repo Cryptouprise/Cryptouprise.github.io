@@ -724,6 +724,7 @@ const DB = (() => {
     return { get, set };
   })();
   let idbOK = false, propsT = null;
+  let areaPend = null;   /* v22.26 (P2448 gk): { stamp } while the first-open fill runs; propsSince stays null until it is complete */
   const cacheSnapshot = withProps => { const o = { terrs:cache.terrs, users:cache.users, me:cache.me, goals:cache.goals, settings:cache.settings, appts:cache.appts||[] }; if (withProps){ o.props = cache.props.filter(p => p && !p.virtual); o.propsSince = cache.propsSince; } return o; };
   /* v22.22 (P2448): a phone that cannot keep the house list re-downloads every house on each open (136K houses = ~116 MB): never silent */
   let saveFailShown = false;
@@ -775,12 +776,78 @@ const DB = (() => {
     if (!p.last_knock_at || k.created_at >= p.last_knock_at){ p.status=k.status; p.last_knock_at=k.created_at; p.last_knock_by=k.user_id; p.callback_at = k.status==='callback'?k.callback_at:null; p.appointment_at = k.status==='appointment'?k.appointment_at:(k.status==='signed'?null:p.appointment_at); }
   }
 
+  /* v22.24 (P2448 stage 2): light house rows from /api/houses (arrays + dictionary) */
+  let bootMode = 'full';
+  const HOUSE_STATE = ['status','last_knock_at','last_knock_by','callback_at','appointment_at','appointment_id'];
+  function decodeHouses(b){ const out = []; const cols = (b && b.cols) || [], dict = (b && b.dict) || {};
+    for (const row of ((b && b.rows) || [])){ const o = { _slim: 1 }; for (let i = 0; i < cols.length; i++){ const c = cols[i]; let v = row[i]; if (v != null && dict[c]) v = dict[c][v]; o[c] = v; } out.push(normProp(o)); }
+    return out; }
+  function newerLocal(old, x){ return !!(old && old.last_knock_at && (!x.last_knock_at || old.last_knock_at > x.last_knock_at)); }
+  function mergeHouses(list, fresh){ const idx = new Map(list.map((x,i) => [x.id, i]));
+    for (const x of fresh){ const i = idx.get(x.id); if (i === undefined){ idx.set(x.id, list.length); list.push(x); continue; }
+      const old = list[i]; const m = Object.assign({}, old, x); if (!old._slim || !x._slim) delete m._slim;   // never drop detail already loaded; a full row is not light
+      if (newerLocal(old, x)) for (const k of HOUSE_STATE) m[k] = old[k];                       // a newer knock on this phone wins
+      list[i] = m; } }
+  async function bootCenters(me, terrs){
+    const out = [];
+    try { const lp = JSON.parse(localStorage.getItem('doorboss.lastpos.v1') || 'null'); if (lp && Date.now() - lp[2] < 30*86400000) out.push([lp[0], lp[1]]); } catch(e){}
+    try { if (!out.length && navigator.permissions && navigator.geolocation){ const st = await navigator.permissions.query({ name:'geolocation' });
+      if (st && st.state === 'granted'){ const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout:4000, maximumAge:600000 })); out.push([pos.coords.latitude, pos.coords.longitude]); } } } catch(e){}
+    const ctr = t => { const pts = Array.isArray(t.polygon) ? t.polygon.filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])) : []; if (!pts.length) return null; let a = 0, b = 0; for (const q of pts){ a += +q[0]; b += +q[1]; } return [a/pts.length, b/pts.length]; };
+    const real = terrs.filter(t => !/sample/i.test(String(t.name || '')));
+    const mine = real.filter(t => (t.assigned_user_ids || []).includes(me && me.id));
+    for (const t of mine.concat(real)){ const c = ctr(t); if (c) out.push(c); }
+    return out.slice(0, 3);
+  }
+  async function areaFirst(self){
+    let terrs; try { terrs = (await api('GET','/territories')).map(normTerr); } catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; return false; }
+    let got = null, stamp = null;
+    for (const c of await bootCenters(cache.me, terrs)){
+      const dLat = 2.5/111, dLng = 2.5/(111*Math.cos(c[0]*Math.PI/180));
+      let b; try { b = await api('GET', '/houses?box=' + [c[0]-dLat, c[1]-dLng, c[0]+dLat, c[1]+dLng].map(v => v.toFixed(5)).join(','), null, 30000); }
+      catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; return false; }   // no /houses on this portal yet: the full download
+      if (!b || !Array.isArray(b.rows)) return false;
+      const rows = decodeHouses(b); if (rows.length){ got = rows; stamp = b.stamp || null; break; }
+    }
+    if (!got) return false;
+    cache.props = got; cache.propsSince = null; areaPend = { stamp }; cache.terrs = terrs; bootMode = 'area';   // v22.26: no propsSince until every house is in
+    const n = {}; for (const p of got) if (p.state) n[p.state] = (n[p.state] || 0) + 1;
+    const st = Object.keys(n).sort((a, b) => n[b] - n[a])[0] || null;
+    quickBoot = true; refreshing = true;
+    self.bgSync = (async () => {
+      try {
+        const from = new Date(Date.now() - 35*86400000).toISOString();
+        cache.knocks = (await api('GET', `/knocks?from=${encodeURIComponent(from)}`)).map(normKnock); reapplyQueued();
+        /* v22.25 (P2448 gk): the area's state first (plus houses with no state), then EVERY other state the rep may see ('-XX') */
+        const code = /^[A-Z]{2}$/.test(st || '') ? st : 'NV';   // the route takes US state codes only; NV + '-NV' still covers every house
+        let done = 0;
+        for (const q of [code, '-' + code]){ let after = '';
+          for (let i = 0; i < 40; i++){
+            const b = await api('GET', `/houses?state=${encodeURIComponent(q)}` + (after ? `&after=${encodeURIComponent(after)}` : ''), null, 90000);
+            mergeHouses(cache.props, decodeHouses(b)); reapplyQueued();
+            if (b.stamp && (!areaPend.stamp || b.stamp < areaPend.stamp)) areaPend.stamp = b.stamp;   // oldest stamp: later deltas miss nothing
+            if (typeof self.onHouses === 'function') { try { self.onHouses(); } catch(e){} }
+            if (!b.next){ done++; break; } after = b.next;
+          } }
+        if (done === 2) cache.propsSince = areaPend.stamp;   // both passes complete: only now may later opens ask for changes only
+        saveCache(); savePropsNow();
+        return { ok: true, partial: done !== 2 };
+      } catch(e){
+        if (/: 40[13] /.test(String(e && e.message))) return { auth: e };
+        saveCache(); savePropsNow();
+        return { offline: true, error: String(e && e.message || e).slice(0, 200) };
+      } finally { quickBoot = false; refreshing = false; areaPend = null; }
+    })();
+    saveCache();
+    return true;
+  }
+
   return {
     async init(){
       await loadLocal();
       /* v22.22 (P2448): with a saved copy (houses + who I am) the app opens from it now; the network part runs in the background */
       if (cache.me && cache.props.length){
-        quickBoot = true; refreshing = true;
+        quickBoot = true; refreshing = true; bootMode = 'saved';
         this.bgSync = (async () => {
           const t0 = Date.now();
           try {
@@ -795,6 +862,10 @@ const DB = (() => {
               if (pSince) mergeBy(cache.props, props.map(normProp), x => x.id); else cache.props = props.map(normProp);
               cache.propsSince = maxStamp(props, 'updated_at') || pSince || null;
               cache.knocks = knocks;
+            } else if (!pSince){   /* v22.26 (P2448 gk): a FULL download (saved list was partial) is never thrown away because one of our
+                                      knocks went out meanwhile: merge it, a newer knock on this phone wins (same rule as the first-open fill) */
+              mergeHouses(cache.props, props.map(normProp));
+              cache.propsSince = maxStamp(props, 'updated_at') || null;
             }
             reapplyQueued(); saveCache(); savePropsNow();
             return { ok: true };
@@ -809,6 +880,8 @@ const DB = (() => {
       this.bgSync = null;
       try {
         [cache.me, cache.users, cache.settings, cache.goals] = await Promise.all([api('GET','/me'), api('GET','/users'), api('GET','/settings'), api('GET','/goals')]);
+        /* v22.24 (P2448 stage 2): first open with no saved copy = the rep's area first, the rest of his state in the background */
+        if (!cache.props.length && !cache.propsSince && await areaFirst(this)) { reapplyQueued(); return; }
         const props = await api('GET', '/properties' + (cache.propsSince ? '?since='+encodeURIComponent(cache.propsSince) : ''), null, cache.propsSince ? 45000 : 120000);   // first download of a big list can take a while
         if (cache.propsSince) mergeBy(cache.props, props.map(normProp), x => x.id);
         else cache.props = props.map(normProp);
@@ -849,9 +922,10 @@ const DB = (() => {
     async getProperty(id){ return cache.props.find(p => p.id===id); },
     async upsertProperties(list){
       const res = await api('POST','/properties', list.map(p => Object.assign({}, p, { created_at: iso(p.created_at) })));
-      const fresh = (await api('GET', '/properties?since='+encodeURIComponent(cache.propsSince))).map(normProp);
+      const since = cache.propsSince || (areaPend && areaPend.stamp) || new Date(Date.now() - 120000).toISOString();   // v22.26: never since=null
+      const fresh = (await api('GET', '/properties?since='+encodeURIComponent(since))).map(normProp);
       for (const p of fresh){ const i=cache.props.findIndex(x=>x.id===p.id); if (i>=0) cache.props[i]=p; else cache.props.push(p); }
-      cache.propsSince = maxStamp(fresh, 'updated_at') || cache.propsSince; reapplyQueued(); saveCache();
+      if (!areaPend && cache.propsSince) cache.propsSince = maxStamp(fresh, 'updated_at') || cache.propsSince; reapplyQueued(); saveCache();
       return { added: res.added, updated: res.updated };
     },
     async addKnock(k){
@@ -891,6 +965,15 @@ const DB = (() => {
     async saveTerritory(t){ const saved = normTerr(await api('POST','/territories', t)); const i=cache.terrs.findIndex(x=>x.id===saved.id); if (i>=0) cache.terrs[i]=saved; else cache.terrs.push(saved); cache.props = (await api('GET','/properties')).map(normProp); cache.propsSince=maxStamp(cache.props,'updated_at')||cache.propsSince; reapplyQueued(); saveCache(); return saved; },
     async deleteTerritory(id){ await api('DELETE','/territories/'+encodeURIComponent(id)); cache.terrs = cache.terrs.filter(t=>t.id!==id); cache.props.forEach(p=>{ if (p.territory_id===id) p.territory_id=null; }); saveCache(); },
     async heartbeat(pos){ try { await api('POST','/heartbeat', Object.assign({}, pos, { fix_at: iso(pos.fix_at), accuracy: pos.accuracy_m, trail: (pos.trail||[]).map(t => Object.assign({}, t, { at: iso(t.at) })) })); } catch(e){ /* drop silently; next beat will land */ } },
+    async clientDiag(d){ try { await api('POST','/client-diag', d, 15000); return true; } catch(e){ return false; } },   /* v22.23 (P2448): one record per open; 404 until the portal route exists */
+    diagInfo(){ return { idb_ok: !!idbOK, houses: cache.props.length }; },
+    get bootMode(){ return bootMode; },
+    async houseDetail(id){   /* v22.24 (P2448): a light row gets its full fields when the card opens */
+      try { const r = await api('GET', '/houses?ids=' + encodeURIComponent(id), null, 15000); const f = Array.isArray(r) ? r[0] : null; if (!f) return null;
+        const x = normProp(f); const p = cache.props.find(q => q.id === id);
+        if (p && newerLocal(p, x)) for (const k of HOUSE_STATE) x[k] = p[k];
+        if (p){ Object.assign(p, x); delete p._slim; }
+        return x; } catch(e){ return null; } },
     async listPositionHistory(user_id, dayT){ try { const d=new Date(dayT); const day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); return (await api('GET', `/positions/${encodeURIComponent(user_id)}?day=${day}`)).map(x=>Object.assign({}, x, { at:ts(x.at) })); } catch(e){ return []; } },
     async listPositions(){ if (!quickBoot) try { cache.positions = (await api('GET','/positions')).map(normPos); } catch(e){} return cache.positions; },
     async sendMessage(m){ m.id = 'm'+Math.random().toString(36).slice(2,10); queue.push({ type:'message', body:m }); saveQueue(); return m; },
@@ -1587,6 +1670,7 @@ function endRoute(){ A.route=null; drawRoute(); updateNext(); toast('Route clear
    ============================================================ */
 function openSheet(id){
   const p=byId(A.props,id); if (!p) return;
+  if (p._slim) DB.houseDetail(p.id).then(f => { if (!f) return; Object.assign(p, f); delete p._slim; if (A.sheetProp === p) renderSheet(); });   /* v22.24 (P2448) */
   clearTimeout(A.bdT); A.sheetProp=p; A.pendingStatus=null; A.pendingWhen=null; A.pendingPhotos=[]; A.pendingTextOk=false;
   renderSheet(); $('#backdrop').hidden=false; $('#backdrop').classList.toggle('block', A.view!=='map'); requestAnimationFrame(()=>{ $('#backdrop').classList.add('show'); $('#sheet').classList.add('show'); });
 }
@@ -2358,6 +2442,7 @@ function updateNextThrottled(){   // v21: a GPS fix every second must not rescan
 }
 function setMyPos(ll, fromGps, meta){
   A.myPos=ll; A.gpsOk=!!fromGps;
+  if (fromGps && ll && (!A._lpT || Date.now() - A._lpT > 60000)){ A._lpT = Date.now(); try { localStorage.setItem('doorboss.lastpos.v1', JSON.stringify([ll[0], ll[1], Date.now()])); } catch(e){} }   /* v22.24 (P2448) */
   if (fromGps && meta){ GPS.lastFix=now(); GPS.acc=meta.acc; GPS.heading=meta.heading; GPS.speed=meta.speed; A.gpsAcc=Math.round(meta.acc||0);
     const last=GPS.trail[GPS.trail.length-1]; if (!last || haversine(last.ll, ll) > 8) { GPS.trail.push({ ll, at:now(), acc:meta.acc }); if (GPS.trail.length>2000) GPS.trail.shift(); }
   }
@@ -2507,11 +2592,28 @@ async function start(snap){
   const bootNote = document.createElement('div'); bootNote.id = 'bootNote';
   bootNote.style.cssText = 'position:fixed;inset:0;z-index:9000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#12202e;color:#fff;font:600 17px system-ui,sans-serif;text-align:center;padding:24px';
   bootNote.innerHTML = '<div style="font-size:26px;font-weight:800">DoorBoss</div><div style="opacity:.8">Loading your houses…</div>'; document.body.appendChild(bootNote);
-  try { await DB.init(); } catch(e){ bootNote.remove(); console.error('DoorBoss boot failed:', e); showAuthWall(e); return; }
+  const openT0 = Date.now(); let prevAbandon = null, hiddenDuringLoad = false;   /* v22.23 (P2448): open timing */
+  try { prevAbandon = JSON.parse(localStorage.getItem('doorboss.openabandon.v1') || 'null'); } catch(e){}
+  const markAway = () => { if (document.visibilityState === 'visible') return; hiddenDuringLoad = true; try { localStorage.setItem('doorboss.openabandon.v1', JSON.stringify({ at: new Date().toISOString(), waited_ms: Date.now() - openT0 })); } catch(e){} };
+  document.addEventListener('visibilitychange', markAway); window.addEventListener('pagehide', markAway);
+  const stopMark = () => { document.removeEventListener('visibilitychange', markAway); window.removeEventListener('pagehide', markAway); };
+  try { await DB.init(); } catch(e){ stopMark(); bootNote.remove(); console.error('DoorBoss boot failed:', e); showAuthWall(e); return; }
+  stopMark(); if (hiddenDuringLoad) { try { localStorage.removeItem('doorboss.openabandon.v1'); } catch(e){} }   /* he came back and it finished: not abandoned */
+  const openDiag = { build: 'v22.26', open_ms: Date.now() - openT0, from_saved: DB.bootMode === 'saved', boot_mode: DB.bootMode, houses_at_open: DB.diagInfo().houses, hidden_during_load: hiddenDuringLoad, prev_abandon: prevAbandon };
   bootNote.remove();
   await reload();
   initMap(); applyRole(); gpsConsentThenStart();
+  DB.onHouses = (() => { let t = null; return () => { if (t) return; t = setTimeout(async () => { t = null;   /* v22.24 (P2448): more of the state arrived */
+    try { await reload(); renderTerritories(); renderPins(); updateNext(); } catch(e){ console.warn('DoorBoss: redraw while houses load failed', e); } }, 1500); }; })();
   await updateSyncPill();
+  const sendDiag = async (bg) => {   /* v22.23 (P2448): one small record per open, never blocks the rep */
+    let sf = null; try { sf = JSON.parse(localStorage.getItem('doorboss.savefail.v1') || 'null'); } catch(e){}
+    const di = DB.diagInfo(); const d = Object.assign({}, openDiag, bg || {}, { houses_after: di.houses, idb_ok: di.idb_ok, save_fail: sf, ua: String(navigator.userAgent || '').slice(0, 160), at: new Date().toISOString() });
+    if (await DB.clientDiag(d) && openDiag.prev_abandon) { try { localStorage.removeItem('doorboss.openabandon.v1'); } catch(e){} }
+  };
+  const diagDelay = (typeof window.DOORBOSS_DIAG_DELAY_MS === 'number') ? window.DOORBOSS_DIAG_DELAY_MS : 20000;
+  if (DB.bgSync) { const bgT0 = Date.now(); DB.bgSync.then(r => ({ bg_ms: Date.now() - bgT0, bg_result: r && r.ok ? 'ok' : r && r.auth ? 'auth' : 'offline' }), () => ({ bg_ms: Date.now() - bgT0, bg_result: 'error' })).then(bg => setTimeout(() => sendDiag(bg), diagDelay)); }
+  else setTimeout(() => sendDiag(null), diagDelay);
   if (DB.bgSync) DB.bgSync.then(async r => {   /* v22.22 (P2448): opened from the saved copy; now merge what the server sent */
     if (r && r.auth){ showAuthWall(r.auth); return; }
     if (!r || !r.ok) return;
