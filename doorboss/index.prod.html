@@ -1778,7 +1778,8 @@ function renderSheet(){
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
         ${A.view!=='map'?`<button class="btn sm primary" id="shMap">📍 Show on map</button>`:''}
-        <a class="btn sm" href="${nav}" target="_blank" rel="noopener">Directions ↗</a>
+        <button type="button" class="btn sm primary" id="shGuide">🧭 Guide me</button>
+        <a class="btn sm" href="${nav}" target="_blank" rel="noopener" title="Full turn-by-turn in Google Maps">Maps ↗</a>
         <button class="btn sm" id="shText">Text</button>
         ${CONFIG.intakeStart?`<button class="btn sm" id="shIntake">📝 Start intake</button>`:''}
         <button class="btn sm" id="shBrief">AI door brief</button>
@@ -2474,7 +2475,9 @@ function editUser(id){
    ============================================================ */
 async function updateSyncPill(){ A.queueLen = await DB.queueLength(); const p=$('#syncPill'); p.classList.toggle('off', !A.online); p.classList.toggle('err', false); const oth = DB.queueOthers ? DB.queueOthers() : 0; $('#syncText').textContent = (!A.online ? `Offline · ${A.queueLen} held` : (A.queueLen - oth) > 0 ? `${A.queueLen - oth} to sync` : 'Synced') + (oth ? ` · ${oth} for another rep` : ''); }
 async function flushQueue(){ if (!A.online) return 0; let n=0; try { n=await DB.flushQueue(); } catch(e){ console.warn('sync failed, will retry', e); if (/: 40[13] /.test(String(e && e.message)) && !A.authWall){ A.authWall=true; showAuthWall(e); } await updateSyncPill(); const p=$('#syncPill'); if (p) p.classList.add('err'); return -1; } if (n){ A.appts = await DB.listAppointments(); updateFollowBadge(); if (A.view==='follow') renderFollow(); } await updateSyncPill(); return n; }
-async function refreshAll(){ if (!A.online || document.hidden || A.savingKnock || !DB.refresh) return; try { await DB.refresh(); await reload(); renderPins(); updateNext(); updateFollowBadge(); if (A.view==='follow') renderFollow(); if (A.view==='team') renderTeam(); } catch(e){ console.warn('refresh failed', e); } }
+let _refreshBusy = false, _hidAt = 0, _resumeAt = 0;   /* v77: resume guard (iOS overdue-timer burst) */
+const _justResumed = () => _resumeAt > 0 && (Date.now() - _resumeAt) < 15000;
+async function refreshAll(){ if (!A.online || document.hidden || A.savingKnock || !DB.refresh || _refreshBusy) return; _refreshBusy = true; try { await DB.refresh(); await reload(); renderPins(); updateNext(); updateFollowBadge(); if (A.view==='follow') renderFollow(); if (A.view==='team') renderTeam(); } catch(e){ console.warn('refresh failed', e); } finally { _refreshBusy = false; } }
 window.addEventListener('online', ()=>{ A.online=true; updateSyncPill(); flushQueue().then(n=>n&&toast(`Back online · synced ${n}`)); });
 window.addEventListener('offline', ()=>{ A.online=false; updateSyncPill(); toast('Offline · knocks are saved on this phone'); });
 function syncToast(n){ const q=A.queueLen||0; toast(n>0 ? `Synced ${n}` : n<0 ? `Could not sync · ${q} waiting, will retry` : (!A.online && q) ? `Offline · ${q} held on this phone` : q ? `${q} waiting to sync` : 'Nothing to sync'); }
@@ -2533,7 +2536,10 @@ function startGps(){
 function stopGps(){ if (GPS.watchId!=null && navigator.geolocation) navigator.geolocation.clearWatch(GPS.watchId); GPS.watchId=null; GPS.on=false; releaseWake(); updateTrackPill(); }
 async function requestWake(){ try { if (navigator.wakeLock && !GPS.wake){ GPS.wake = await navigator.wakeLock.request('screen'); GPS.wake.addEventListener('release', ()=>{ GPS.wake=null; updateTrackPill(); }); } } catch(e){ GPS.wake=null; } updateTrackPill(); }
 function releaseWake(){ try { if (GPS.wake) GPS.wake.release(); } catch(e){} GPS.wake=null; }
-document.addEventListener('visibilitychange', ()=>{ if (!document.hidden && GPS.consent && !GPS.on) startGps(); if (!document.hidden && GPS.consent) requestWake(); updateTrackPill(); });
+document.addEventListener('visibilitychange', ()=>{   /* v77: iOS resumes deliver overdue timers in a burst; never run the heavy refresh in that window */
+  if (document.hidden){ _hidAt = Date.now(); }
+  else { _resumeAt = Date.now(); if (_hidAt && Date.now() - _hidAt > 60000) setTimeout(()=>{ if (!document.hidden) refreshAll(); }, 20000); }
+  if (!document.hidden && GPS.consent && !GPS.on) startGps(); if (!document.hidden && GPS.consent) requestWake(); updateTrackPill(); });
 
 /* Tracking pill in the top bar: on / stale / off, with fix age and accuracy. Tap for details or to pause. */
 function updateTrackPill(reason){
@@ -2669,7 +2675,7 @@ async function start(snap){
   if (snap && snap.repId) A.repId = snap.repId;
   if (snap && snap.view) showView(snap.view==='rep' && !A.repId ? 'team' : snap.view);
   setInterval(heartbeat, CONFIG.heartbeatMs); setInterval(pollTeam, CONFIG.teamPollMs); setInterval(()=>{ flushQueue(); }, CONFIG.queueFlushMs);
-  flushQueue(); setInterval(refreshAll, 180000);
+  flushQueue(); setInterval(()=>{ if (!_justResumed()) refreshAll(); }, 180000);   /* v77: skip the tick that lands right after returning from another app */
   setInterval(()=>{ if (A.view==='follow') renderFollow(); updateFollowBadge(); reminderTick(); }, 60000);
   registerSw().then(r => { if (!r) CONFIG.noServiceWorker = true; }); setTimeout(reminderTick, 4000);
   if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(()=>({ view:A.view, repId:A.repId }));
@@ -4127,7 +4133,7 @@ window.CW_DECKS = [
           if (row) { const cb = document.createElement('button'); cb.type = 'button'; cb.id = 'cardBtn'; cb.className = 'btn sm'; cb.textContent = '🪪 My card'; cb.onclick = () => showMyCard(p); row.appendChild(cb); }
         }
         if (isFinite(p.lat) && isFinite(p.lng) && p.lat != null && !document.getElementById('wazeBtn')) {
-          const dir = [...document.querySelectorAll('#sheet a.btn')].find(a => /Directions/.test(a.textContent));
+          const dir = [...document.querySelectorAll('#sheet a.btn')].find(a => /Directions|Maps/.test(a.textContent));   /* v81: v79 renamed the Directions anchor to "Maps", so the text match must accept both or the Waze button never gets created */
           if (dir) { const w = document.createElement('a'); w.id = 'wazeBtn'; w.className = 'btn sm'; w.target = '_blank'; w.rel = 'noopener'; w.textContent = 'Waze ↗'; w.href = 'https://waze.com/ul?ll=' + p.lat + ',' + p.lng + '&navigate=yes'; dir.insertAdjacentElement('afterend', w); }
         }
       } catch (e) { console.warn('field sheet', e); }
@@ -4216,13 +4222,51 @@ window.CW_DECKS = [
         if (v && v.at > Date.now() - 12 * 3600000 && Array.isArray(v.c) && isFinite(v.c[0]) && isFinite(v.c[1]) && v.z >= 10 && v.z <= 20) {
           if (typeof v.filter === 'string') A.filter = v.filter; A.orphanOnly = !!v.orphanOnly; A.activeOnly = !!v.activeOnly && !A.orphanOnly; A.mine = !!v.mine;
           map.setView(v.c, v.z, { animate: false }); A.userMoved = true;
+          if (v.prop) setTimeout(() => { try { if (typeof openSheet === 'function' && byId(A.props, v.prop)) { openSheet(v.prop); setTimeout(() => { try { const ni = document.querySelector('#noteInput'); if (ni && !ni.value) { const last = (A.knocks || []).filter(k => k.property_id === v.prop).sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0]; if (last && last.note) ni.value = last.note; } T('You are back where you were, with your notes'); } catch (e) {} }, 600); } } catch (e) {} }, 700);   /* v78+v80: put him back on the house AND his notes */
         }
       } catch (e) {}
       return r;
     };
     let vT = null;
-    const saveView = () => { clearTimeout(vT); vT = setTimeout(() => { try { if (!A.map) return; const c = A.map.getCenter(); ls.set(VK, { c: [c.lat, c.lng], z: A.map.getZoom(), filter: A.filter, orphanOnly: !!A.orphanOnly, activeOnly: !!A.activeOnly, mine: !!A.mine, at: Date.now() }); } catch (e) {} }, 400); };
+    const saveViewNow = () => { try { if (!A.map) return; const c = A.map.getCenter(); ls.set(VK, { c: [c.lat, c.lng], z: A.map.getZoom(), filter: A.filter, orphanOnly: !!A.orphanOnly, activeOnly: !!A.activeOnly, mine: !!A.mine, prop: (A.sheetProp && A.sheetProp.id) || null, at: Date.now() }); } catch (e) {} };   /* v78 */
+    const saveView = () => { clearTimeout(vT); vT = setTimeout(saveViewNow, 400); };
     const hookMap = setInterval(() => { if (A.map) { clearInterval(hookMap); A.map.on('moveend', saveView); const fc = $q('filterChips'); if (fc) fc.addEventListener('click', e => { onChipClick(e); saveView(); }); } }, 300);
+    /* v78 (iOS Home Screen app reloads on return from another app): save the current spot + house the moment we are hidden */
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveViewNow(); });
+    window.addEventListener('pagehide', saveViewNow);
+    window.addEventListener('beforeunload', saveViewNow);
+
+    /* ---------- v79 in-app directions (Charles: do not make them leave the app) ---------- */
+    function clearGuide(){ try { if (A.guideLayer){ A.map.removeLayer(A.guideLayer); A.guideLayer=null; } } catch (e) {} if (A.guideTimer){ clearInterval(A.guideTimer); A.guideTimer=null; } A.guideProp=null; const b = document.getElementById('guideBar'); if (b) b.remove(); }
+    function showGuideBar(p, d){
+      let b = document.getElementById('guideBar');
+      if (!b){ b = document.createElement('div'); b.id = 'guideBar'; document.body.appendChild(b); }
+      b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;z-index:2147482000;background:#0b141d;border:1px solid #2c4156;border-radius:12px;padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 6px 24px rgba(0,0,0,.55);font-size:14px;color:#e8eef3';
+      const mi = d != null ? Math.round(d / 1609.34 * 10) / 10 : null;
+      b.innerHTML = '<b style="flex:1;min-width:130px">🧭 ' + esc(p.address || 'This house') +
+        '<div class="muted" style="font-size:12px">' + (d != null ? (fmtDist(d) + ' away' + (mi ? ' · ' + mi + ' mi' : '') + ' · follow the line') : 'Turn your GPS on to see the line') + '</div></b>' +
+        '<a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng + '">Maps ↗</a>' +
+        '<a class="btn sm" target="_blank" rel="noopener" href="https://waze.com/ul?ll=' + p.lat + ',' + p.lng + '&navigate=yes">Waze ↗</a>' +
+        '<button type="button" class="btn sm" id="guideDone">Done</button>';
+      setTimeout(() => { const x = document.getElementById('guideDone'); if (x) x.onclick = clearGuide; }, 0);
+    }
+    window.guideTo = function(p){
+      if (!p || !A.map) return;
+      try { closeSheet(); } catch (e) {}
+      showView('map'); A.userMoved = true; A.guideProp = p;
+      try { if (A.guideLayer) A.map.removeLayer(A.guideLayer); } catch (e) {}
+      const dest = [p.lat, p.lng], me = A.myPos;
+      const layers = [ L.circleMarker(dest, { radius: 9, color: '#fff', weight: 3, fillColor: '#e53935', fillOpacity: 1 }).bindTooltip(p.address || '') ];
+      if (me) layers.unshift(L.polyline([me, dest], { color: '#1e8cff', weight: 5, opacity: .9 }));
+      A.guideLayer = L.featureGroup(layers).addTo(A.map);
+      if (me){ try { A.map.fitBounds(A.guideLayer.getBounds().pad(0.25)); } catch (e) { A.map.setView(dest, 17); } }
+      else A.map.setView(dest, 17);
+      showGuideBar(p, me ? haversine(me, dest) : null);
+      if (A.guideTimer) clearInterval(A.guideTimer);
+      A.guideTimer = setInterval(() => { if (!A.guideProp) return; showGuideBar(A.guideProp, A.myPos ? haversine(A.myPos, [A.guideProp.lat, A.guideProp.lng]) : null); }, 3000);
+      A.map.once('click', clearGuide);
+    };
+    document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('#shGuide'); if (!b) return; e.preventDefault(); if (A.sheetProp) window.guideTo(A.sheetProp); });
 
     /* ---------- B3 route -> Google Maps ---------- */
     const _showNext = showNextRouteCard;
