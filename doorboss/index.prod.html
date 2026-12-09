@@ -4214,6 +4214,7 @@ window.CW_DECKS = [
 
     /* ---------- A4 remember the map ---------- */
     const VK = 'doorboss.view.v1';
+    const RK = 'doorboss.reopen.v1';   /* v83: the house to reopen after iOS reloads the app, kept apart from the map view */
     const _startView = startView;
     startView = function (map) {
       const r = _startView.apply(this, arguments);
@@ -4222,19 +4223,22 @@ window.CW_DECKS = [
         if (v && v.at > Date.now() - 12 * 3600000 && Array.isArray(v.c) && isFinite(v.c[0]) && isFinite(v.c[1]) && v.z >= 10 && v.z <= 20) {
           if (typeof v.filter === 'string') A.filter = v.filter; A.orphanOnly = !!v.orphanOnly; A.activeOnly = !!v.activeOnly && !A.orphanOnly; A.mine = !!v.mine;
           map.setView(v.c, v.z, { animate: false }); A.userMoved = true;
+          if (v.prop) { try { ls.set(VK, Object.assign({}, v, { prop: null })); } catch (e) {} }   /* v82: consume the reopen house once */
           if (v.prop) setTimeout(() => { try { if (typeof openSheet === 'function' && byId(A.props, v.prop)) { openSheet(v.prop); setTimeout(() => { try { const ni = document.querySelector('#noteInput'); if (ni && !ni.value) { const last = (A.knocks || []).filter(k => k.property_id === v.prop).sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0]; if (last && last.note) ni.value = last.note; } T('You are back where you were, with your notes'); } catch (e) {} }, 600); } } catch (e) {} }, 700);   /* v78+v80: put him back on the house AND his notes */
         }
       } catch (e) {}
+      try { const rk = ls.get(RK, null); if (rk && rk.prop && rk.at > Date.now() - 12 * 3600000) { ls.set(RK, null); const _reopen = n => { let ok = false; try { if (typeof openSheet === 'function' && byId(A.props, rk.prop)) { openSheet(rk.prop); ok = !!(A.sheetProp && A.sheetProp.id === rk.prop); } } catch (e) {} if (ok) { setTimeout(() => { try { const ni = document.querySelector('#noteInput'); if (ni && !ni.value) { const last = (A.knocks || []).filter(k => k.property_id === rk.prop).sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0]; if (last && last.note) ni.value = last.note; } T('You are back where you were, with your notes'); } catch (e) {} }, 250); } else if (n > 0) { setTimeout(() => _reopen(n - 1), 800); } }; _reopen(10); } } catch (e) {}   /* v83+v84+v85: open now, retry until the card is really open */
       return r;
     };
     let vT = null;
-    const saveViewNow = () => { try { if (!A.map) return; const c = A.map.getCenter(); ls.set(VK, { c: [c.lat, c.lng], z: A.map.getZoom(), filter: A.filter, orphanOnly: !!A.orphanOnly, activeOnly: !!A.activeOnly, mine: !!A.mine, prop: (A.sheetProp && A.sheetProp.id) || null, at: Date.now() }); } catch (e) {} };   /* v78 */
+    const saveViewNow = () => { try { if (!A.map) return; const c = A.map.getCenter(); const _old = ls.get(VK, null); /* v82: keep an unconsumed reopen house; a write with no card open must not wipe it */ const _prop = (A.sheetProp && A.sheetProp.id) || ((_old && _old.at > Date.now() - 12 * 3600000 && _old.prop) ? _old.prop : null); ls.set(VK, { c: [c.lat, c.lng], z: A.map.getZoom(), filter: A.filter, orphanOnly: !!A.orphanOnly, activeOnly: !!A.activeOnly, mine: !!A.mine, prop: _prop, at: Date.now() }); } catch (e) {} };   /* v78+v82 */
     const saveView = () => { clearTimeout(vT); vT = setTimeout(saveViewNow, 400); };
     const hookMap = setInterval(() => { if (A.map) { clearInterval(hookMap); A.map.on('moveend', saveView); const fc = $q('filterChips'); if (fc) fc.addEventListener('click', e => { onChipClick(e); saveView(); }); } }, 300);
     /* v78 (iOS Home Screen app reloads on return from another app): save the current spot + house the moment we are hidden */
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveViewNow(); });
-    window.addEventListener('pagehide', saveViewNow);
-    window.addEventListener('beforeunload', saveViewNow);
+    const _rememberHouse = () => { try { if (A.sheetProp && A.sheetProp.id) ls.set(RK, { prop: A.sheetProp.id, at: Date.now() }); } catch (e) {} };   /* v83 */
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { saveViewNow(); _rememberHouse(); } });
+    window.addEventListener('pagehide', () => { saveViewNow(); _rememberHouse(); });
+    window.addEventListener('beforeunload', () => { saveViewNow(); _rememberHouse(); });
 
     /* ---------- v79 in-app directions (Charles: do not make them leave the app) ---------- */
     function clearGuide(){ try { if (A.guideLayer){ A.map.removeLayer(A.guideLayer); A.guideLayer=null; } } catch (e) {} if (A.guideTimer){ clearInterval(A.guideTimer); A.guideTimer=null; } A.guideProp=null; const b = document.getElementById('guideBar'); if (b) b.remove(); }
