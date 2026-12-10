@@ -759,7 +759,7 @@ const DB = (() => {
     if (token) headers['Authorization'] = 'Bearer ' + token;          // set when the app runs on a different origin than the API (iframe / separate host)
     const ac = (typeof AbortController!=='undefined') ? new AbortController() : null; const tmr = ac ? setTimeout(() => { try { ac.abort(); } catch(e){} }, ms || 20000) : null;   /* v22.2: works on old webviews too */
     let r; try { r = await fetch(BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined, credentials:'same-origin', signal: ac ? ac.signal : undefined }); } finally { if (tmr) clearTimeout(tmr); }
-    if (!r.ok){ let msg = r.statusText; try { msg = (await r.json()).error || msg; } catch(e){} throw new Error(`${method} ${path}: ${r.status} ${msg}`); }
+    if (!r.ok){ let msg = r.statusText; try { msg = (await r.json()).error || msg; } catch(e){} const _e = new Error(`${method} ${path}: ${r.status} ${msg}`); _e.status = r.status; throw _e; }   /* v86: carry the HTTP status so callers never parse the wording */
     return r.status===204 ? null : r.json();
   }
   const ts = v => v ? new Date(v).getTime() : null;                 // ISO → ms (the app works in ms)
@@ -826,12 +826,12 @@ const DB = (() => {
     } finally { areaPend = null; }
   }
   async function areaFirst(self){
-    let terrs; try { terrs = (await api('GET','/territories')).map(normTerr); } catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; return false; }
+    let terrs; try { terrs = (await api('GET','/territories')).map(normTerr); } catch(e){ if (isAuthErr(e)) throw e; return false; }
     let got = null, stamp = null;
     for (const c of await bootCenters(cache.me, terrs)){
       const dLat = 2.5/111, dLng = 2.5/(111*Math.cos(c[0]*Math.PI/180));
       let b; try { b = await api('GET', '/houses?box=' + [c[0]-dLat, c[1]-dLng, c[0]+dLat, c[1]+dLng].map(v => v.toFixed(5)).join(','), null, 30000); }
-      catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; return false; }   // no /houses on this portal yet: the full download
+      catch(e){ if (isAuthErr(e)) throw e; return false; }   // no /houses on this portal yet: the full download
       if (!b || !Array.isArray(b.rows) || !Array.isArray(b.cols) || !b.cols.includes('id')) return false;   // v22.27 (t49): not the /houses shape = the full download
       const rows = decodeHouses(b); if (rows.length){ got = rows; stamp = b.stamp || null; break; }
     }
@@ -859,7 +859,7 @@ const DB = (() => {
         saveCache(); savePropsNow();
         return { ok: true, partial: done !== 2, path: done === 2 ? 'area' : 'area-pt' };
       } catch(e){
-        if (/: 40[13] /.test(String(e && e.message))) return { auth: e };
+        if (isAuthErr(e)) return { auth: e };
         saveCache(); savePropsNow();
         return { offline: true, path: 'area', error: String(e && e.message || e).slice(0, 200) };
       } finally { quickBoot = false; refreshing = false; areaPend = null; }
@@ -882,7 +882,7 @@ const DB = (() => {
             /* v22.27 (P2448): changes-only download only for a recent stamp; an old or partial copy, or a failed since=, is refilled via /houses */
             if (!staleSince(pSince)){
               try { props = await api('GET', '/properties?since='+encodeURIComponent(pSince), null, 45000); path = 'since'; }
-              catch(e){ if (/: 40[13] /.test(String(e && e.message))) throw e; props = null; path = 'sf+'; }
+              catch(e){ if (isAuthErr(e)) throw e; props = null; path = 'sf+'; }
             }
             if (props === null){
               path = (path === 'sf+' ? 'sf+' : '') + 'refill';   // set first: a refill cut off by the network reports 'offline refill'
@@ -911,7 +911,7 @@ const DB = (() => {
             reapplyQueued(); saveCache(); savePropsNow();
             return { ok: true, path };
           } catch(e){
-            if (/: 40[13] /.test(String(e && e.message))) return { auth: e };
+            if (isAuthErr(e)) return { auth: e };
             saveCache(); savePropsNow();   // v22.27: what a refill brought before it stopped is kept (the old stamp stays)
             return { offline: true, path: path || 'start', error: String(e && e.message || e).slice(0, 200) };
           } finally { quickBoot = false; refreshing = false; }
@@ -934,7 +934,7 @@ const DB = (() => {
         saveCache(); savePropsNow();
       } catch(e){
         // offline on boot: run from cache. The app shows "Offline" and keeps working. A rejected key is not "offline". No houses at all = nothing to run from: show the retry screen.
-        if (!cache.me || !cache.props.length || /: 40[13] /.test(String(e && e.message))) throw e;
+        if (!cache.me || !cache.props.length || isAuthErr(e)) throw e;
       }
       // knocks still waiting to sync must keep showing on the map and in history after a restart (v13)
       reapplyQueued();
@@ -1090,6 +1090,7 @@ const A = {
   repId:null, repPeriod:'month', cmpId:null, lastView:'team'
 };
 const byId = (arr, id) => arr.find(x => x.id===id);
+function isAuthErr(e){ const st = e && (e.status || (e.cause && e.cause.status)); if (st) return st === 401 || st === 403; return /: 40[13] /.test(String(e && e.message)); }   /* v86: prefer the HTTP status; the text test is only a fallback */
 const userName = id => (byId(A.users,id) || A.users.find(u => u.email && u.email===id) || {}).name || '—';
 const userColor = id => (byId(A.users,id)||{}).color || '#888';
 const isMgr = () => A.me && (A.me.role==='manager' || A.me.role==='admin');
@@ -1165,7 +1166,7 @@ const apptChip = ap => { if (!ap) return ''; const needs = (ap.status==='schedul
    UI PRIMITIVES
    ============================================================ */
 let toastT;
-function toast(msg){ const el=$('#toast'); el.textContent=msg; el.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove('show'), 2200); }
+function toast(msg){ const el=$('#toast'); if (el && el.classList.contains('show') && el.querySelector('#undoBtn')) { A._toastAfterUndo = msg; return; }   /* v86: never wipe a live Undo bar; hold the message and show it after */ el.textContent=msg; el.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove('show'), 2200); }
 function openModal({ title, body, actions=[] }){
   const m=$('#modal'), box=$('#modalBox');
   box.innerHTML = `<h3>${esc(title)}</h3><div class="mb"></div><div class="acts"></div>`;
@@ -1765,6 +1766,7 @@ function renderSheet(){
       ${sel==='callback'||sel==='interested'||sel==='appointment'?`<label class="okText"><input type="checkbox" id="okText" ${A.pendingTextOk?'checked':''}> They said it's OK to text them</label>`:''}
       <label class="f">Note<textarea id="noteInput" placeholder="${sel==='signed'?'Docs uploaded? Both owners signed?':'What they said, who was home…'}"></textarea></label>
       <div class="photo-row" id="photoRow">${(A.pendingPhotos||[]).map((d,i)=>`<img src="${d}" alt="Photo ${i+1}">`).join('')}</div>
+      <div class="muted" style="font-size:12px">Photos stay on this phone for now (they are not uploaded to the office yet).</div>   <!-- v86 -->
       <button class="btn primary block" id="saveKnock" ${sel?'':'disabled'}>${sel? 'Save · '+esc(S[sel].label) : 'Pick an outcome'}</button>
       <div class="kv">
         <b>Owner</b><span>${esc(p.owner_name||'—')}</span>
@@ -1779,7 +1781,7 @@ function renderSheet(){
       <div class="row" style="gap:8px;flex-wrap:wrap">
         ${A.view!=='map'?`<button class="btn sm primary" id="shMap">📍 Show on map</button>`:''}
         <button type="button" class="btn sm primary" id="shGuide">🧭 Guide me</button>
-        <a class="btn sm" href="${nav}" target="_blank" rel="noopener" title="Full turn-by-turn in Google Maps">Maps ↗</a>
+        <a class="btn sm" id="shMaps" href="${nav}" target="_blank" rel="noopener" title="Full turn-by-turn in Google Maps">Maps ↗</a>
         <button class="btn sm" id="shText">Text</button>
         ${CONFIG.intakeStart?`<button class="btn sm" id="shIntake">📝 Start intake</button>`:''}
         <button class="btn sm" id="shBrief">AI door brief</button>
@@ -1872,7 +1874,7 @@ function setPending(st){ if (A.pendingStatus!==st) A.pendingWhen=null; A.pending
 function toastUndo(msg, onUndo){
   const el=$('#toast'); el.innerHTML = esc(msg)+' <button id="undoBtn" style="margin-left:10px;padding:10px 18px;min-height:44px;min-width:72px;border-radius:10px;border:0;font-weight:800;font-size:16px;background:#fff;color:#12202e">Undo</button>';
   el.classList.add('show'); el.style.pointerEvents='auto'; clearTimeout(toastT);
-  const hide = () => { el.classList.remove('show'); el.style.pointerEvents=''; };
+  const hide = () => { el.classList.remove('show'); el.style.pointerEvents=''; const _m = A._toastAfterUndo; A._toastAfterUndo = null; if (_m) try { toast(_m); } catch (e) {} };   /* v86: show the held message now the Undo bar is gone */
   toastT = setTimeout(hide, 5500);
   $('#undoBtn').onclick = () => { clearTimeout(toastT); hide(); onUndo(); };
 }
@@ -1888,7 +1890,7 @@ async function apUpdate(p, ap, patch, okMsg, btn){ A.openTimes = null;   /* v22.
   try {
     await DB.updateAppointment(ap.id, patch); await reload(); renderPins(); updateNext(); updateFollowBadge(); updateSyncPill();
     toast(okMsg); if (A.sheetProp && A.sheetProp.id===p.id){ A.sheetProp=byId(A.props,p.id); renderSheet(); } flushQueue();
-  } catch(e){ toast(/: 40[13] /.test(String(e && e.message)) ? 'Not saved · sign in again' : 'Not saved · no signal, try again'); }
+  } catch(e){ toast(isAuthErr(e) ? 'Not saved · sign in again' : 'Not saved · no signal, try again'); }
   finally { A.apBusy=false; if (btn) btn.disabled=false; }
 }
 async function saveKnock(opts){ A.openTimes = null;   /* v22.19 */
@@ -2474,7 +2476,7 @@ function editUser(id){
    True background tracking needs the native wrapper (AI-STUDIO-BUILD, stage 13).
    ============================================================ */
 async function updateSyncPill(){ A.queueLen = await DB.queueLength(); const p=$('#syncPill'); p.classList.toggle('off', !A.online); p.classList.toggle('err', false); const oth = DB.queueOthers ? DB.queueOthers() : 0; $('#syncText').textContent = (!A.online ? `Offline · ${A.queueLen} held` : (A.queueLen - oth) > 0 ? `${A.queueLen - oth} to sync` : 'Synced') + (oth ? ` · ${oth} for another rep` : ''); }
-async function flushQueue(){ if (!A.online) return 0; let n=0; try { n=await DB.flushQueue(); } catch(e){ console.warn('sync failed, will retry', e); if (/: 40[13] /.test(String(e && e.message)) && !A.authWall){ A.authWall=true; showAuthWall(e); } await updateSyncPill(); const p=$('#syncPill'); if (p) p.classList.add('err'); return -1; } if (n){ A.appts = await DB.listAppointments(); updateFollowBadge(); if (A.view==='follow') renderFollow(); } await updateSyncPill(); return n; }
+async function flushQueue(){ if (!A.online) return 0; let n=0; try { n=await DB.flushQueue(); } catch(e){ console.warn('sync failed, will retry', e); if (isAuthErr(e) && !A.authWall){ A.authWall=true; showAuthWall(e); } await updateSyncPill(); const p=$('#syncPill'); if (p) p.classList.add('err'); return -1; } if (n){ A.appts = await DB.listAppointments(); updateFollowBadge(); if (A.view==='follow') renderFollow(); } await updateSyncPill(); return n; }
 let _refreshBusy = false, _hidAt = 0, _resumeAt = 0;   /* v77: resume guard (iOS overdue-timer burst) */
 const _justResumed = () => _resumeAt > 0 && (Date.now() - _resumeAt) < 15000;
 async function refreshAll(){ if (!A.online || document.hidden || A.savingKnock || !DB.refresh || _refreshBusy) return; _refreshBusy = true; try { await DB.refresh(); await reload(); renderPins(); updateNext(); updateFollowBadge(); if (A.view==='follow') renderFollow(); if (A.view==='team') renderTeam(); } catch(e){ console.warn('refresh failed', e); } finally { _refreshBusy = false; } }
@@ -4133,7 +4135,7 @@ window.CW_DECKS = [
           if (row) { const cb = document.createElement('button'); cb.type = 'button'; cb.id = 'cardBtn'; cb.className = 'btn sm'; cb.textContent = '🪪 My card'; cb.onclick = () => showMyCard(p); row.appendChild(cb); }
         }
         if (isFinite(p.lat) && isFinite(p.lng) && p.lat != null && !document.getElementById('wazeBtn')) {
-          const dir = [...document.querySelectorAll('#sheet a.btn')].find(a => /Directions|Maps/.test(a.textContent));   /* v81: v79 renamed the Directions anchor to "Maps", so the text match must accept both or the Waze button never gets created */
+          const dir = document.getElementById('shMaps') || [...document.querySelectorAll('#sheet a.btn')].find(a => /Directions|Maps/.test(a.textContent));   /* v86: prefer the stable id; the text test is only a fallback */   /* v81: v79 renamed the Directions anchor to "Maps", so the text match must accept both or the Waze button never gets created */
           if (dir) { const w = document.createElement('a'); w.id = 'wazeBtn'; w.className = 'btn sm'; w.target = '_blank'; w.rel = 'noopener'; w.textContent = 'Waze ↗'; w.href = 'https://waze.com/ul?ll=' + p.lat + ',' + p.lng + '&navigate=yes'; dir.insertAdjacentElement('afterend', w); }
         }
       } catch (e) { console.warn('field sheet', e); }
@@ -4190,6 +4192,7 @@ window.CW_DECKS = [
       const p = A.sheetProp, st = A.pendingStatus, when = A.pendingWhen, t0 = Date.now();
       if (p && st === 'do_not_knock' && !(opts && opts.confirmed)) {
         A.pendingStatus = null;
+        try { renderSheet(); } catch (e) {}   /* v86: the card must not show a selection that is no longer pending (a later Save used to do nothing, silently) */
         const go = () => { if (A.sheetProp !== p) openSheet(p.id); A.pendingStatus = 'do_not_knock'; saveKnock(Object.assign({}, opts || {}, { confirmed: true })); };
         if (typeof confirmBox === 'function') confirmBox('Mark do not knock?', 'This house disappears from Knock next and routes for the whole team. Use it only when they asked us not to come back.', go, 'Do not knock');
         else if (window.confirm('Mark this house do not knock?')) go();
@@ -4209,8 +4212,48 @@ window.CW_DECKS = [
       const cal = t ? 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('Solar review: ' + (p.owner_name || 'homeowner')) + '&dates=' + z(t) + '/' + z(new Date(t.getTime() + 30 * 60000)) + '&location=' + encodeURIComponent(p.address || '') + '&details=' + encodeURIComponent('Booked in DoorBoss. Phone: ' + (p.owner_phone || 'not on file')) : '';
       const body = document.createElement('div'); body.className = 'stack';
       body.innerHTML = '<div style="font-size:15px">Appointment set' + (t ? ' for <b>' + esc(t.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</b>' : '') + '.</div><div class="muted" style="font-size:13px">Put it on your calendar so you get a reminder, and text them a confirmation if they said texting is OK.</div>';
-      openModal({ title: '📅 Appointment set', body, actions: [{ label: 'Done' }].concat(cal ? [{ label: 'Add to my calendar', onClick: () => { try { window.open(cal, '_blank', 'noopener'); } catch (e) {} return false; } }] : []).concat(p.owner_phone && typeof openTextModal === 'function' ? [{ label: 'Text a confirmation', primary: true, onClick: () => { setTimeout(() => { try { openTextModal(p); setTimeout(() => { const b = [...document.querySelectorAll('#tplQuick button')].find(x => /Confirm/.test(x.textContent)); if (b) b.click(); }, 80); } catch (e) {} }, 60); } }] : []) });
+      openModal({ title: '📅 Appointment set', body, actions: [{ label: 'Done' }].concat(cal ? [{ label: 'Add to my calendar', onClick: () => { try { window.open(cal, '_blank', 'noopener'); } catch (e) {} return false; } }] : []).concat(p.owner_phone && typeof openTextModal === 'function' ? [{ label: 'Text a confirmation', primary: true, onClick: () => { setTimeout(() => { try { openTextModal(p); setTimeout(() => { const _tp = (CONFIG.textTemplates || []); const _ci = _tp.findIndex(t => /confirm/i.test(String(t && t.label))); const b = (_ci >= 0 ? document.querySelector('#tplQuick button[data-i="' + _ci + '"]') : null) || [...document.querySelectorAll('#tplQuick button')].find(x => /Confirm/.test(x.textContent));   /* v86: pick from CONFIG (the DOM's own source), not the rendered text */ if (b) b.click(); }, 80); } catch (e) {} }, 60); } }] : []) });
     }
+
+    /* ---------- v87: in-app "Report a problem" (Charles 2026-12-10) ---------- */
+    (() => {
+      try {
+        const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
+        const BUG_BUILD = 'v87';
+        const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
+        function sendBug(note, cb) {
+          const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
+            device: String(navigator.platform || ''), screen: innerWidth + 'x' + innerHeight, house: (typeof A !== 'undefined' && A && A.sheetProp && A.sheetProp.id) || '', ua: navigator.userAgent };
+          fetch(AI_BASE + '/bug', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok() }, body: JSON.stringify(body), signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined })
+            .then(r => r.json().catch(() => ({}))).then(j => cb(!!(j && j.ok), (j && j.error) || '')).catch(() => cb(false, ''));
+        }
+        function openBug() {
+          if (typeof openModal !== 'function') { try { toast('Update the app to report a problem'); } catch (e) {} return; }
+          const w = document.createElement('div');
+          w.innerHTML = '<div class="muted" style="font-size:13px;margin-bottom:6px">Tell us what went wrong. The app adds the screen, the house and your sign-in by itself - no need to type them.</div><textarea id="bugNote" maxlength="1000" placeholder="What went wrong? A few words is fine." style="width:100%;min-height:90px"></textarea>';
+          openModal({ title: '\ud83d\udc1e Report a problem', body: w, actions: [{ label: 'Cancel' }, { label: 'Send', primary: true, onClick: () => {
+            const n = ((document.getElementById('bugNote') || {}).value || '');
+            if (n.trim().length < 3) { try { toast('Please type what went wrong'); } catch (e) {} return false; }
+            try { toast('Sending\u2026'); } catch (e) {}
+            sendBug(n, ok => { try { toast(ok ? 'Thanks, sent. We will look at it.' : 'Could not send that. Try again in a minute.'); } catch (e) {} });
+          } }] });
+          setTimeout(() => { const t = document.getElementById('bugNote'); if (t) t.focus(); }, 60);
+        }
+        function inject() {
+          const host = document.getElementById('view-me') || document.getElementById('meWrap');
+          if (!host || host.querySelector('#bugBtn')) return;
+          const b = document.createElement('button');
+          b.id = 'bugBtn'; b.type = 'button'; b.className = 'btn block';
+          b.style.cssText = 'margin:16px 14px;min-height:52px;font-size:16px;width:calc(100% - 28px)';
+          b.textContent = '\ud83d\udc1e Report a problem';
+          b.onclick = openBug;
+          host.appendChild(b);
+        }
+        const _rmv = renderMeView;
+        renderMeView = function () { const r = _rmv.apply(this, arguments); try { inject(); } catch (e) {} return r; };
+        try { inject(); } catch (e) {}
+      } catch (e) { console.warn('bug button', e); }
+    })();
 
     /* ---------- A4 remember the map ---------- */
     const VK = 'doorboss.view.v1';
