@@ -4248,7 +4248,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v90';
+        const BUG_BUILD = 'v93';
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
@@ -4282,6 +4282,134 @@ window.CW_DECKS = [
         renderMeView = function () { const r = _rmv.apply(this, arguments); try { inject(); } catch (e) {} return r; };
         try { inject(); } catch (e) {}
       } catch (e) { console.warn('bug button', e); }
+    })();
+
+    /* ---------- v88 "a rep's day" (Charles 2026-12-10): the one goal is time in front of interested people ---------- */
+    (() => {
+      try {
+        const uName = id => { try { return userName(id) || ''; } catch (e) { return ''; } };
+        const openAp = p => { try { const a = apptOf(p); return a && (a.status === 'scheduled' || a.status === 'confirmed') ? a : null; } catch (e) { return null; } };
+        const mineP = p => { try { return isMine(p); } catch (e) { return true; } };
+        const tmr = (typeof followTeam === 'function') ? (() => { try { return followTeam(); } catch (e) { return false; } })() : false;
+        const dist = (p, me) => (me && isFinite(p.lat) && isFinite(p.lng)) ? Math.round(haversine(me, [p.lat, p.lng])) : null;
+
+        /* 1) who knocked this door last */
+        function knockedLine(p) {
+          try {
+            if (!p || !p.last_knock_at) return '';
+            const ago = now() - p.last_knock_at;
+            if (ago < 0 || ago > 30 * 86400000) return '';
+            const who = uName(p.last_knock_by) || 'someone';
+            const meId = A.me && (p.last_knock_by === A.me.id || p.last_knock_by === A.me.email || p.last_knock_by === A.me.name);
+            if (meId) return '<div class="muted" style="font-size:12px">You knocked this ' + fmtRel(p.last_knock_at) + '</div>';
+            return '<div class="muted" style="font-size:12px">Knocked ' + fmtRel(p.last_knock_at) + ' by ' + esc(who) + '</div>';
+          } catch (e) { return ''; }
+        }
+
+        /* 2) the ordered list of today's stops */
+        function dayStops() {
+          const out = [];
+          try {
+            const t1 = startOfDay(now()) + 86400000;
+            for (const a of (A.appts || [])) {
+              if ((a.status === 'scheduled' || a.status === 'confirmed') && a.at >= now() - 30 * 60000 && a.at < t1) {
+                const p = byId(A.props, a.property_id);
+                if (p) out.push({ p, at: a.at, kind: 'appointment', label: 'Appointment ' + fmtTime(a.at) });
+              }
+            }
+            const f = (typeof followItems === 'function') ? followItems() : { overdue: [], today: [] };
+            for (const p of (f.overdue || []).slice(0, 6)) out.push({ p, at: p.callback_at, kind: 'overdue', label: 'Follow-up was ' + fmtDT(p.callback_at) });
+            for (const p of (f.today || []).slice(0, 6)) out.push({ p, at: p.callback_at, kind: 'followup', label: 'Follow-up ' + fmtTime(p.callback_at) });
+            const me = A.myPos;
+            const cand = (A.props || []).filter(p => { try { return (typeof isKnockable === 'function') ? isKnockable(p) : true; } catch (e) { return false; } })
+              .filter(p => !(p.last_knock_at && now() - p.last_knock_at < 12 * 3600000))
+              .filter(p => isFinite(p.lat) && isFinite(p.lng) && !openAp(p));
+            const scored = cand.map(p => { let sc = 0, why = ''; try { sc = intentBonus(p) || 0; } catch (e) {} try { why = (typeof intentWhy === 'function' && intentWhy(p)) || ''; } catch (e) {} return { p, sc, d: me ? Math.round(haversine(me, [p.lat, p.lng])) : 9999, why }; })
+              .sort((a, b) => (b.sc * 1000 - b.d) - (a.sc * 1000 - a.d));
+            for (const x of scored.slice(0, 6)) out.push({ p: x.p, at: null, kind: 'door', label: 'New door' + (x.why ? ' · ' + x.why : '') + ' · ' + x.d + ' m' });
+          } catch (e) { console.warn('day plan', e); }
+          return out;
+        }
+
+        /* 3) interested homes with no appointment */
+        function toBook() {
+          try {
+            return (A.props || []).filter(p => p.status === 'interested' && !openAp(p) && (tmr || mineP(p)))
+              .sort((a, b) => (b.last_knock_at || 0) - (a.last_knock_at || 0));
+          } catch (e) { return []; }
+        }
+
+        const kindColor = k => k === 'appointment' ? 'var(--s-appointment,#2b7fff)' : k === 'overdue' ? 'var(--bad,#ef4a5a)' : k === 'followup' ? 'var(--warn,#f0a13a)' : 'var(--go,#26d07c)';
+        const HEAD = id => '<div class="row between" style="margin-bottom:6px"><h3 style="font-size:18px" id="' + id + '">';
+
+        function addRepDay() {
+          const view = document.getElementById('view-follow'); if (!view) return;   /* v92: a SIBLING container, so the app's own #followWrap (owner-scoped rows) is never touched */
+          let host = document.getElementById('repDayWrap');
+          if (!host) { host = document.createElement('div'); host.id = 'repDayWrap'; host.className = 'wrap'; view.insertBefore(host, view.firstChild); }
+          const stops = dayStops(); const book = toBook();
+          const rows = stops.map(s => '<div class="item" data-open="' + esc(s.p.id) + '"><span class="sw" style="width:12px;height:12px;border-radius:50%;background:' + kindColor(s.kind) + ';flex:none"></span><div class="body"><div class="t">' + esc(ownerFirst(s.p)) + ' <span class="muted" style="font-weight:400">· ' + esc(s.p.address || '') + '</span></div><div class="s">' + esc(s.label) + '</div></div><button class="btn sm" data-guide="' + esc(s.p.id) + '" aria-label="Guide me to this stop">🧭</button></div>').join('');
+          const brows = book.slice(0, 8).map(p => '<div class="item" data-open="' + esc(p.id) + '"><span class="sw" style="width:12px;height:12px;border-radius:50%;background:var(--s-interested,#f0a13a);flex:none"></span><div class="body"><div class="t">' + esc(ownerFirst(p)) + ' <span class="muted" style="font-weight:400">· ' + esc(p.address || '') + '</span></div><div class="s">Interested ' + (p.last_knock_at ? fmtRel(p.last_knock_at) : '') + ' · no appointment yet</div></div><button class="btn sm primary" data-book="' + esc(p.id) + '">📅 Book</button></div>').join('');
+          const planCard = '<div class="card" id="repDayPlan"><div class="row between" style="margin-bottom:6px"><h3 style="font-size:18px">☀️ Plan my day</h3><span class="muted num">' + stops.length + ' stop' + (stops.length === 1 ? '' : 's') + '</span></div>' + (rows || '<div class="muted" style="font-size:13px">Nothing scheduled. Go knock.</div>') + '</div>';
+          const bookCard = book.length ? '<div class="card" id="repDayBook"><div class="row between" style="margin-bottom:6px"><h3 style="font-size:18px">🔥 Book these</h3><span class="muted num">' + book.length + '</span></div><div class="muted" style="font-size:12px;margin-bottom:6px">Interested homes with no appointment yet. Book one before they go cold.</div>' + brows + '</div>' : '';
+          host.innerHTML = planCard + bookCard;
+        }
+
+        /* 4) the next appointment, always visible on the map */
+        let _buzzed = '';
+        function nextApptBar() {
+          let el = document.getElementById('repNextBar'); let soon = null;
+          try {
+            const t = now();
+            for (const a of (A.appts || [])) {
+              if (a.status !== 'scheduled' && a.status !== 'confirmed') continue;
+              const dt = a.at - t;
+              if (dt > -20 * 60000 && dt < 4 * 3600000) { if (!soon || a.at < soon.a.at) soon = { a, p: byId(A.props, a.property_id) }; }
+            }
+          } catch (e) {}
+          if (!soon || !soon.p || (typeof A !== 'undefined' && A.view !== 'map')) { if (el) el.remove(); return; }
+          const a = soon.a, p = soon.p, mins = Math.round((a.at - now()) / 60000);
+          const d = dist(p, A.myPos);
+          const travel = d != null ? Math.max(5, Math.round(d / 80)) : 10;
+          const leave = mins <= 0 ? 'now' : (mins - travel) + ' min';
+          const txt = '<b style="flex:1;min-width:150px">Next: ' + fmtTime(a.at) + ' · ' + esc(ownerFirst(p)) +
+            '<div class="muted" style="font-size:12px">' + esc(p.address || '') + (d != null ? ' · ' + (d < 1609 ? d + ' m' : (Math.round(d / 160.9) / 10) + ' mi') : '') + ' · leave in ' + leave + '</div></b>' +
+            '<button type="button" class="btn sm primary" id="repNextGo">🧭 Guide me</button>';
+          if (!el) { el = document.createElement('div'); el.id = 'repNextBar'; document.body.appendChild(el); }
+          el.style.cssText = 'position:fixed;left:8px;right:8px;top:58px;z-index:880;background:#0b141d;border:1px solid #2c4156;border-radius:12px;padding:9px 11px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 6px 20px rgba(0,0,0,.5);font-size:14px;color:#e8eef3';
+          el.innerHTML = txt;
+          setTimeout(() => { const g = document.getElementById('repNextGo'); if (g) g.onclick = () => { try { window.guideTo(p); } catch (e) {} }; }, 0);
+          if (mins <= 25 && _buzzed !== a.id) { _buzzed = a.id; try { if (navigator.vibrate) navigator.vibrate(220); } catch (e) {} }
+        }
+
+        /* clicks: Book (arm the appointment flow) and Guide (in-app directions); capture phase so the list's own handler does not also fire */
+        document.addEventListener('click', e => {
+          try {
+            if (!e.target || !e.target.closest || !e.target.closest('#repDayWrap')) return;   /* v92: only OUR cards; never the app's own list or anything else */
+            const b = e.target.closest('[data-book]');
+            if (b) { e.preventDefault(); e.stopPropagation(); const id = b.getAttribute('data-book'); openSheet(id); setTimeout(() => { try { A.pendingStatus = 'appointment'; renderSheet(); const qw = document.getElementById('quickWhen'); if (qw) qw.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e2) {} }, 420); return; }
+            const g = e.target && e.target.closest && e.target.closest('[data-guide]');
+            if (g) { e.preventDefault(); e.stopPropagation(); const p = byId(A.props, g.getAttribute('data-guide')); if (p) window.guideTo(p); }
+          } catch (e) {}
+        }, true);
+
+        window.repDay = { refresh: () => { try { addRepDay(); } catch (e) {} try { nextApptBar(); } catch (e) {} } };
+
+        /* hooks: keep both fresh without touching the core loop */
+        try { const _rf = renderFollow; renderFollow = function () { const r = _rf.apply(this, arguments); try { addRepDay(); } catch (e) {} return r; }; } catch (e) {}
+        try { const _rs = renderSheet; renderSheet = function () { const r = _rs.apply(this, arguments); try { const info = document.querySelector('#sheet .kv'); insertKnocked(); } catch (e) {} return r; }; } catch (e) {}
+        function insertKnocked() {
+          try {
+            const p = A.sheetProp; if (!p) return;
+            const host = document.getElementById('sheetBody');
+            if (!host || host.querySelector('#knockedLine')) return;
+            const html = knockedLine(p); if (!html) return;
+            const d = document.createElement('div'); d.id = 'knockedLine'; d.innerHTML = html;
+            host.insertBefore(d, host.firstChild);
+          } catch (e) {}
+        }
+        setInterval(() => { try { nextApptBar(); } catch (e) {} }, 30000);
+        setTimeout(() => { try { nextApptBar(); } catch (e) {} }, 1200);
+      } catch (e) { console.warn('rep day', e); }
     })();
 
     /* ---------- A4 remember the map ---------- */
