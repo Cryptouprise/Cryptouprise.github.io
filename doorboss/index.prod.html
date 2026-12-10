@@ -34,7 +34,7 @@ img{max-width:100%}
   --map-bg:#e6eaee; --map-line:#cdd5dc; --map-block:#f3f5f7;
   /* status */
   --s-unknocked:#7b8794; --s-not_home:#9a6f00; --s-callback:#7c5cff; --s-interested:#2b7fff;
-  --s-appointment:#14883f; --s-signed:#0b7a68; --s-not_interested:#d64545; --s-went_elsewhere:#8e2a5c; --s-do_not_knock:#3a434c;
+  --s-appointment:#14883f; --s-signed:#0b7a68; --s-not_interested:#d64545; --s-went_elsewhere:#8e2a5c; --s-owner_offsite:#c77d14; --s-owner_agency:#6d5a8c; --s-do_not_knock:#3a434c;
   /* type */
   --font-display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
   --font-body:"Barlow",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -478,10 +478,13 @@ const STATUSES = [
   { id:'signed',         label:'Signed',         color:'var(--s-signed)',         contact:true  },
   { id:'not_interested', label:'Not interested', color:'var(--s-not_interested)', contact:true  },
   { id:'went_elsewhere', label:'Went with somebody else', color:'var(--s-went_elsewhere)', contact:true  },   /* v88 (Charles 12/10, P2602) */
+  { id:'owner_offsite',  label:'Owner not on site \u00b7 speaks with owner', color:'var(--s-owner_offsite)', contact:true, sub:true },   /* v90 (Charles 12/10, P2607): a follow-up */
+  { id:'owner_agency',   label:'Owner not on site \u00b7 goes through an agency', color:'var(--s-owner_agency)', contact:true, sub:true },   /* v90 (P2607): closed at the door */
   { id:'do_not_knock',   label:'Do not knock',   color:'var(--s-do_not_knock)',   contact:false }
 ];
 const S = Object.fromEntries(STATUSES.map(s => [s.id, s]));
-const KNOCKABLE = ['unknocked','not_home','callback','interested'];
+const KNOCKABLE = ['unknocked','not_home','callback','owner_offsite','interested'];
+const isFU = s => s==='callback' || s==='owner_offsite';   /* v90 (P2607): 'owner not on site, speaks with the owner' is a follow-up like callback */
 const TIERS = {
   verified_installed:   { label:'Panels on roof',  short:'Installed',   note:'Installer gone. Warranty and service are the opener.' },
   verified_uninstalled: { label:'Permit, no panels', short:'Uninstalled', note:'They signed and never got panels. Highest intent.' },
@@ -774,7 +777,7 @@ const DB = (() => {
   function applyKnockLocally(k){ applyToProp(k); cache.knocks.push(k); }
   function applyToProp(k){   // v22: the house part on its own, so a restart can re-apply a queued knock that is already in history
     const p = cache.props.find(x => x.id===k.property_id); if (!p) return;
-    if (!p.last_knock_at || k.created_at >= p.last_knock_at){ p.status=k.status; p.last_knock_at=k.created_at; p.last_knock_by=k.user_id; p.callback_at = k.status==='callback'?k.callback_at:null; p.appointment_at = k.status==='appointment'?k.appointment_at:(k.status==='signed'?null:p.appointment_at); }
+    if (!p.last_knock_at || k.created_at >= p.last_knock_at){ p.status=k.status; p.last_knock_at=k.created_at; p.last_knock_by=k.user_id; p.callback_at = isFU(k.status)?k.callback_at:null; p.appointment_at = k.status==='appointment'?k.appointment_at:(k.status==='signed'?null:p.appointment_at); }
   }
 
   /* v22.24 (P2448 stage 2): light house rows from /api/houses (arrays + dictionary) */
@@ -1108,7 +1111,7 @@ const apMine = a => !!a && (isMe(a.user_id) || isMe(a.closer_id));
 let apIdxOf = null, apIdxLen = -1, apIdxSet = null;
 const apHouses = () => { const L = A.appts || []; if (L !== apIdxOf || L.length !== apIdxLen){ apIdxOf = L; apIdxLen = L.length; apIdxSet = new Set(L.map(a => a && a.property_id)); } return apIdxSet; };
 const heldByOther = p => { if (!p || !A.me) return false;
-  if (p.status==='callback') return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
+  if (isFU(p.status)) return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
   const a = (p.appointment_id || apHouses().has(p.id)) ? openApOf(p) : null;
   if (a) return !apMine(a);
   if (p.status==='appointment') return !!(p.last_knock_by && String(p.last_knock_by).trim()) && !isMine(p);
@@ -1119,7 +1122,7 @@ const myTerrs = () => A.terrs.filter(t => (t.assigned_user_ids||[]).includes(A.m
 const inMyTerr = p => { const ts = myTerrs(); if (!ts.length) return true; return ts.some(t => t.id===p.territory_id || pointInPoly([p.lat,p.lng], t.polygon)); };
 const isKnockable = p => {
   if (p.status==='unknocked' || p.status==='interested') return true;
-  if (p.status==='callback') return true;
+  if (isFU(p.status)) return true;
   if (p.status==='not_home') return !p.last_knock_at || (now()-p.last_knock_at) > CONFIG.reknockDays*DAY;
   return false;
 };
@@ -1130,7 +1133,7 @@ async function reload(){
 }
 /* A backend that drifts from the contract (status 'uncontacted', tier 'Verified Orphaned', numbers as strings)
    must not blank the map. Coerce to the app's vocabulary and say so once in the console. */
-const STATUS_ALIASES = { uncontacted:'unknocked', new:'unknocked', untouched:'unknocked', open:'unknocked', not_knocked:'unknocked', no_answer:'not_home', nothome:'not_home', 'not-home':'not_home', call_back:'callback', 'call-back':'callback', follow_up:'callback', followup:'callback', appt:'appointment', appointment_set:'appointment', booked:'appointment', closed:'signed', sold:'signed', won:'signed', not_int:'not_interested', 'not-interested':'not_interested', no:'not_interested', went_with_someone_else:'went_elsewhere', went_with_somebody_else:'went_elsewhere', went_with_someone:'went_elsewhere', went_with_another_company:'went_elsewhere', 'went-elsewhere':'went_elsewhere', went_else:'went_elsewhere', dnk:'do_not_knock', do_not_contact:'do_not_knock', dnc:'do_not_knock' };
+const STATUS_ALIASES = { uncontacted:'unknocked', new:'unknocked', untouched:'unknocked', open:'unknocked', not_knocked:'unknocked', no_answer:'not_home', nothome:'not_home', 'not-home':'not_home', call_back:'callback', 'call-back':'callback', follow_up:'callback', followup:'callback', appt:'appointment', appointment_set:'appointment', booked:'appointment', closed:'signed', sold:'signed', won:'signed', not_int:'not_interested', 'not-interested':'not_interested', no:'not_interested', went_with_someone_else:'went_elsewhere', went_with_somebody_else:'went_elsewhere', went_with_someone:'went_elsewhere', went_with_another_company:'went_elsewhere', 'went-elsewhere':'went_elsewhere', went_else:'went_elsewhere', owner_not_on_site:'owner_offsite', owner_off_site:'owner_offsite', 'owner-offsite':'owner_offsite', owner_not_home_speaks:'owner_offsite', goes_through_agency:'owner_agency', 'owner-agency':'owner_agency', agency:'owner_agency', dnk:'do_not_knock', do_not_contact:'do_not_knock', dnc:'do_not_knock' };
 function normStatus(s){ if (!s) return 'unknocked'; const k = String(s).trim().toLowerCase().replace(/\s+/g,'_'); if (S[k]) return k; return STATUS_ALIASES[k] || 'unknocked'; }
 function normTier(t){ if (!t) return 'none'; const k = String(t).trim().toLowerCase(); if (TIERS[k]) return k; if (/uninstall|no panel|no_panel|never install/.test(k)) return 'verified_uninstalled'; if (/install|orphan|verified|panels/.test(k)) return 'verified_installed'; if (/permit/.test(k)) return 'permit_only'; return 'none'; }
 /* v20: the portal keeps one flag (status 'bankrupt' = orphaned installer); the reason rides in installer_closed, e.g. '2025 (license revoked)' */
@@ -1385,9 +1388,9 @@ function visibleProps(){
     if (A.mine && isMgr() && myTerrs().length && !inMyTerr(p)) return false;
     switch (A.filter){
       case 'knockable': return isKnockable(p);
-      case 'callbacks': return p.status==='callback';
+      case 'callbacks': return isFU(p.status);
       case 'appts': return p.status==='appointment' || p.status==='signed';
-      case 'hot': return p.status==='interested' || p.status==='callback' || p.status==='appointment';
+      case 'hot': return p.status==='interested' || isFU(p.status) || p.status==='appointment';
       default: return true;
     }
   });
@@ -1399,11 +1402,11 @@ function pinStyle(p){
     base:(z>=18?11: z>=17?9: z>=16?7: z>=15?5.5:4) * (window.matchMedia && matchMedia('(pointer: coarse)').matches ? 1.7 : 1),   // fingers, not mouse pointers: bigger pins on phones
     dark:document.documentElement.getAttribute('data-theme')==='dark' || (document.documentElement.getAttribute('data-theme')!=='light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) }; }
   const s=S[p.status]||S.unknocked; const col = pc.col[p.status] || (pc.col[p.status] = pc.css.getPropertyValue(s.color.slice(4,-1)).trim()||'#888');
-  const big = p.status==='appointment'||p.status==='signed'||p.status==='callback';
+  const big = p.status==='appointment'||p.status==='signed'||isFU(p.status);
   const base = pc.base, dark = pc.dark;
   const bk = p.installer_status==='bankrupt';   /* v22.9 (Charles 10/22): bankrupt installer = red pin + gold ring, so a rep sees it from across the street */
   const lv = !bk && isLiveInstaller(p);   /* v22.18 (Charles 11/11): named live installer = pink pin + cyan ring */
-  return { radius: big?base+2:base, fillColor: (bk && p.status==='unknocked') ? '#e02438' : (lv && p.status==='unknocked') ? '#ff2fb3' : col, color: bk ? '#ffc400' : lv ? '#00d8ff' : (A.basemap==='satellite'||dark)?'#ffffff':'#1b2430', weight: (bk || lv) ? 3 : A.basemap==='satellite'?3:2, fillOpacity: p.status==='do_not_knock'||p.status==='not_interested'||p.status==='went_elsewhere' ? .6 : 1, opacity:1 };
+  return { radius: big?base+2:base, fillColor: (bk && p.status==='unknocked') ? '#e02438' : (lv && p.status==='unknocked') ? '#ff2fb3' : col, color: bk ? '#ffc400' : lv ? '#00d8ff' : (A.basemap==='satellite'||dark)?'#ffffff':'#1b2430', weight: (bk || lv) ? 3 : A.basemap==='satellite'?3:2, fillOpacity: p.status==='do_not_knock'||p.status==='not_interested'||p.status==='went_elsewhere'||p.status==='owner_agency' ? .6 : 1, opacity:1 };
 }
 const CLUSTER_ZOOM = 15;
 const clusterZoom = () => A.props.length > 8000 ? 16 : CLUSTER_ZOOM;   // v17: a big list stays clustered one zoom level longer
@@ -1522,11 +1525,11 @@ function updateNext(){
   if (A.route){ showNextRouteCard(); return; }
   if (!A.myPos || A.draw){ card.hidden=true; A.nextId=null; return; }
   const cand = A.props.filter(p => hasLL(p) && (!A.mine ? true : inMyTerr(p)) && p.status!=='do_not_knock' && !skipped[p.id] && !heldByOther(p));   // v22.20: never another rep's open follow-up/appointment
-  const due = cand.filter(p => p.status==='callback' && p.callback_at && p.callback_at <= now()+30*60000 && isMine(p));   // v22.20: only MY follow-ups are "due" for me
+  const due = cand.filter(p => isFU(p.status) && p.callback_at && p.callback_at <= now()+30*60000 && isMine(p));   // v22.20: only MY follow-ups are "due" for me
   let pickP=null, why='';
   const nearest = arr => { let best=null, bd=Infinity; for (const p of arr){ const d=haversine(A.myPos,[p.lat,p.lng]); if (d<bd){ bd=d; best=p; } } return best ? {p:best, d:bd} : undefined; };
   if (due.length){ const n=nearest(due); pickP=n.p; why='Follow-up due · '+fmtDist(n.d); }
-  else { const kn = cand.filter(p => isKnockable(p) && !(p.status==='callback' && p.callback_at && p.callback_at > now()+30*60000) && !(p.status!=='unknocked' && p.last_knock_at && now()-p.last_knock_at < 4*3600000)); const n=intentPick(kn); if (n){ pickP=n.p; why=n.why+' · '+fmtDist(n.d); } }
+  else { const kn = cand.filter(p => isKnockable(p) && !(isFU(p.status) && p.callback_at && p.callback_at > now()+30*60000) && !(p.status!=='unknocked' && p.last_knock_at && now()-p.last_knock_at < 4*3600000)); const n=intentPick(kn); if (n){ pickP=n.p; why=n.why+' · '+fmtDist(n.d); } }
   if (!pickP){ card.hidden=true; A.nextId=null; drawNextRing(null); return; }
   A.nextId=pickP.id; card.hidden=false; drawNextRing(pickP);
   $('#nextSw').style.background = S[pickP.status].color;
@@ -1623,7 +1626,7 @@ function drawFinish(){
    Callbacks due go first in time order; the rest are walked in distance order.
    ============================================================ */
 function planRoute(start, props, opts={}){
-  const due = props.filter(p => p.status==='callback' && p.callback_at && p.callback_at <= now()+2*3600000 && isMine(p)).sort((a,b)=>a.callback_at-b.callback_at);   // v22.20: my own only
+  const due = props.filter(p => isFU(p.status) && p.callback_at && p.callback_at <= now()+2*3600000 && isMine(p)).sort((a,b)=>a.callback_at-b.callback_at);   // v22.20: my own only
   const rest = props.filter(p => !due.includes(p));
   const d = (a,b) => haversine(a,b);
   // nearest neighbour over `rest`
@@ -1719,7 +1722,7 @@ function endRoute(){ A.route=null; drawRoute(); updateNext(); toast('Route clear
 function openSheet(id){
   const p=byId(A.props,id); if (!p) return;
   if (p._slim) DB.houseDetail(p.id).then(f => { if (!f) return; Object.assign(p, f); delete p._slim; if (A.sheetProp === p) renderSheet(); });   /* v22.24 (P2448) */
-  clearTimeout(A.bdT); A.sheetProp=p; A.pendingStatus=null; A.pendingWhen=null; A.pendingPhotos=[]; A.pendingTextOk=false; A.textOkByCombo=false;
+  clearTimeout(A.bdT); A.sheetProp=p; A.pendingStatus=null; A.pendingWhen=null; A.pendingPhotos=[]; A.pendingTextOk=false; A.textOkByCombo=false; A.ownerName=null; A.ownerPhone=null;   /* v90 */
   renderSheet(); $('#backdrop').hidden=false; $('#backdrop').classList.toggle('block', A.view!=='map'); requestAnimationFrame(()=>{ $('#backdrop').classList.add('show'); $('#sheet').classList.add('show'); });
 }
 function closeSheet(){ $('#backdrop').classList.remove('show'); $('#sheet').classList.remove('show'); clearTimeout(A.bdT); A.bdT=setTimeout(()=>{ $('#backdrop').hidden=true; },220); A.sheetProp=null; }
@@ -1733,8 +1736,9 @@ function renderSheet(){
   const tier=TIERS[p.tier]||TIERS.none; const dist = A.myPos ? haversine(A.myPos,[p.lat,p.lng]) : null;
   const nav = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
   const sel = A.pendingStatus || null;
-  if (A.pendingStatus==='callback' && !A.pendingWhen) A.pendingWhen = atLocal(1,17);   // v21: follow-up defaults to tomorrow 5 pm (appointments always need an explicit time)
-  const needsWhen = sel==='callback' || sel==='appointment';
+  if (A.pendingStatus==='callback' && !A.pendingWhen) A.pendingWhen = atLocal(1,17);
+  if (A.pendingStatus==='owner_offsite' && !A.pendingWhen) A.pendingWhen = atLocal(1,10);   // v90 (P2607): no time given = tomorrow 10 am, phone-local   // v21: follow-up defaults to tomorrow 5 pm (appointments always need an explicit time)
+  const needsWhen = sel==='callback' || sel==='appointment' || sel==='owner_offsite';
   const el=$('#sheetBody');
   el.innerHTML = `
     <div class="stack">
@@ -1756,14 +1760,17 @@ function renderSheet(){
       <div>
         <div class="eyebrow" style="margin-bottom:8px">Log this door</div>
         <div class="status-grid">
-          ${STATUSES.filter(s=>s.id!=='unknocked').map(s=>`<button class="sbtn${sel===s.id&&!(s.id==='callback'&&A.textOkByCombo)?' on':''}" data-st="${s.id}"><span class="sw" style="background:${s.color}"></span>${esc(s.label)}</button>`+(s.id==='callback'?`<button class="sbtn${sel==='callback'&&A.textOkByCombo?' on':''}" data-combo="callback_textok" aria-label="Follow-up and they said it is OK to text them"><span class="sw" style="background:${s.color}"></span>Follow-up + OK to text</button>`:'')).join('')}   <!-- v89 -->
+          ${STATUSES.filter(s=>s.id!=='unknocked'&&!s.sub).map(s=>`<button class="sbtn${sel===s.id&&!(s.id==='callback'&&A.textOkByCombo)?' on':''}" data-st="${s.id}"><span class="sw" style="background:${s.color}"></span>${esc(s.label)}</button>`+(s.id==='callback'?`<button class="sbtn${sel==='callback'&&A.textOkByCombo?' on':''}" data-combo="callback_textok" aria-label="Follow-up and they said it is OK to text them"><span class="sw" style="background:${s.color}"></span>Follow-up + OK to text</button>`:'')+(s.id==='went_elsewhere'?`<button class="sbtn${sel==='owner_offsite'?' on':''}" data-combo="owner_offsite_pick" aria-label="Owner not on site: pick who they are"><span class="sw" style="background:var(--s-owner_offsite)"></span>Owner not on site</button>`:'')).join('')}   <!-- v89; v90 Owner not on site -->
         </div>
       </div>
-      ${needsWhen?`<div class="stack" style="gap:8px"><div class="eyebrow">${sel==='callback'?'Follow-up when':'Appointment when'}</div>
+      ${needsWhen?`<div class="stack" style="gap:8px"><div class="eyebrow">${sel==='callback'?'Follow-up when':sel==='owner_offsite'?'Follow-up when (tomorrow 10 am if you skip it)':'Appointment when'}</div>
         <div class="quick" id="quickWhen">
-          ${sel==='callback'?`<button data-min="120">In 2 hours</button><button data-tmr="17">Tomorrow 5 pm</button><button data-days="2">In 2 days</button><button data-days="7">Next week</button>`:`<span class="muted" style="font-size:12px">Reading open times\u2026</span>`}
+          ${sel==='callback'||sel==='owner_offsite'?`<button data-min="120">In 2 hours</button><button data-tmr="17">Tomorrow 5 pm</button><button data-days="2">In 2 days</button><button data-days="7">Next week</button>`:`<span class="muted" style="font-size:12px">Reading open times\u2026</span>`}
         </div>
         <input type="datetime-local" id="whenInput" value="${A.pendingWhen?toLocalInput(A.pendingWhen):''}"></div>`:''}
+      ${sel==='owner_offsite'?`<div class="stack" id="ownerBox" style="gap:8px"><div class="eyebrow">The owner (optional)</div>
+        <label class="f">Owner's name<input id="ownerName" autocomplete="off" value="${esc(A.ownerName!=null?A.ownerName:(p.owner_name||''))}"></label>
+        <label class="f">Owner's phone<input id="ownerPhone" type="tel" autocomplete="off" value="${esc(A.ownerPhone!=null?A.ownerPhone:(p.owner_phone||''))}"></label></div>`:''}
       ${sel==='callback'||sel==='interested'||sel==='appointment'?`<label class="okText"><input type="checkbox" id="okText" ${A.pendingTextOk?'checked':''}> They said it's OK to text them</label>`:''}
       <label class="f">Note<textarea id="noteInput" placeholder="${sel==='signed'?'Docs uploaded? Both owners signed?':'What they said, who was home…'}"></textarea></label>
       <div class="photo-row" id="photoRow">${(A.pendingPhotos||[]).map((d,i)=>`<img src="${d}" alt="Photo ${i+1}">`).join('')}</div>
@@ -1798,12 +1805,14 @@ function renderSheet(){
   $$('.sbtn',el).forEach(b=>b.onclick=()=>{
     if (!A.sheetProp || A.sheetProp.id !== p.id) return;
     if (b.dataset.combo==='callback_textok'){ setPending('callback'); A.pendingTextOk=true; A.textOkByCombo=true; const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; const qw=$('#quickWhen'); if (qw) qw.scrollIntoView({ behavior:'smooth', block:'center' }); return; }   /* v89 */
+    if (b.dataset.combo==='owner_offsite_pick'){ ownerOffsitePick(p); return; }   /* v90 (P2607) */
     if (b.dataset.st==='callback' && A.textOkByCombo){ A.pendingTextOk=false; A.textOkByCombo=false; }   /* v89: plain Follow-up never carries the new button's tick */
     const cur=apptOf(p);
     if (b.dataset.st==='appointment' && isOpenAp(cur) && !cur.pending){ const w=$('#apWhen'); if (w){ w.hidden=false; $('#apResult').hidden=true; $('#apWhenInput').value=toLocalInput(cur.at); fillOpenTimes($('#apSlots'), null, false); w.scrollIntoView({ behavior:'smooth', block:'center' }); } toast('Already booked · pick a new time to reschedule'); return; }
     if (TERMINAL.has(b.dataset.st)){ A.pendingStatus=b.dataset.st; saveKnock({ quick:true }); return; }
     setPending(b.dataset.st); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; });
   const ok=$('#okText'); if (ok) ok.onchange=()=>{ A.pendingTextOk=ok.checked; if (!ok.checked && A.textOkByCombo){ A.textOkByCombo=false; const c=$('#sheet [data-combo="callback_textok"]'), f=$('#sheet .sbtn[data-st="callback"]'); if (c) c.classList.remove('on'); if (f && A.pendingStatus==='callback') f.classList.add('on'); } };
+  { const on=$('#ownerName'), op=$('#ownerPhone'); if (on) on.oninput=()=>{ A.ownerName=on.value; }; if (op) op.oninput=()=>{ A.ownerPhone=op.value; }; }   /* v90 */
   const sf=$('#setFollow'); if (sf) sf.onclick=()=>{ setPending('callback'); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; const qw=$('#quickWhen'); if (qw) qw.scrollIntoView({ behavior:'smooth', block:'center' }); };
   const sm=$('#shMap'); if (sm) sm.onclick=()=>showOnMap(p.id);
   const si=$('#shIntake'); if (si) si.onclick=()=>{   // id only in the address bar: no homeowner details in the URL
@@ -1813,7 +1822,7 @@ function renderSheet(){
   };
   const ba=$('#bookAppt'); if (ba) ba.onclick=()=>{ setPending('appointment'); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; const qw=$('#quickWhen'); if (qw) qw.scrollIntoView({ behavior:'smooth', block:'center' }); };
   const qw=$('#quickWhen'); if (qw && sel==='appointment') fillOpenTimes(qw, A.pendingWhen, true);
-  if (qw) qw.onclick=e=>{ const b=e.target.closest('button'); if (!b) return; if (b.dataset.day){ A.otDay=b.dataset.day; fillOpenTimes(qw, A.pendingWhen, true); return; } let t; if (b.dataset.at) t=+b.dataset.at; if (b.dataset.min) t=now()+b.dataset.min*60000; if (b.dataset.tmr || b.dataset.days){ const d=new Date(); d.setDate(d.getDate()+(b.dataset.tmr?1:+b.dataset.days)); d.setHours(b.dataset.tmr?+b.dataset.tmr:(sel==='callback'?17:18),0,0,0); t=d.getTime(); } A.pendingWhen=t; $('#whenInput').value=toLocalInput(t); $$('#quickWhen button').forEach(x=>x.classList.toggle('on',x===b)); };
+  if (qw) qw.onclick=e=>{ const b=e.target.closest('button'); if (!b) return; if (b.dataset.day){ A.otDay=b.dataset.day; fillOpenTimes(qw, A.pendingWhen, true); return; } let t; if (b.dataset.at) t=+b.dataset.at; if (b.dataset.min) t=now()+b.dataset.min*60000; if (b.dataset.tmr || b.dataset.days){ const d=new Date(); d.setDate(d.getDate()+(b.dataset.tmr?1:+b.dataset.days)); d.setHours(b.dataset.tmr?+b.dataset.tmr:(isFU(sel)?17:18),0,0,0); t=d.getTime(); } A.pendingWhen=t; $('#whenInput').value=toLocalInput(t); $$('#quickWhen button').forEach(x=>x.classList.toggle('on',x===b)); };
   const wi=$('#whenInput'); if (wi) wi.onchange=()=>{ A.pendingWhen = wi.value ? new Date(wi.value).getTime() : null; };
   $('#saveKnock').onclick = saveKnock;
   const pi=$('#photoInput'); if (pi) pi.onchange = async () => { const f=pi.files[0]; if (!f) return; try { const d=await compressImage(f, 1280, 0.72); (A.pendingPhotos ||= []).push(d); const note=$('#noteInput').value; renderSheet(); $('#noteInput').value=note; } catch(e){ toast('Could not read that photo'); } };
@@ -1872,7 +1881,18 @@ function fillOpenTimes(box, picked, withQuick){
   box.innerHTML = '<span class="muted" style="font-size:12px">Reading open times\u2026</span>';
   fetchOpenTimes().then(show).catch(e => { if (box.isConnected) box.innerHTML = fallback(String((e && e.message) || 'Open times not available').slice(0, 120)); });
 }
-const TERMINAL = new Set(['not_home','not_interested','went_elsewhere','do_not_knock']);   // v21: these save with ONE tap (Undo for 5 s)
+const TERMINAL = new Set(['not_home','not_interested','went_elsewhere','owner_agency','do_not_knock']);   // v21: these save with ONE tap (Undo for 5 s)
+/* v90 (Charles 12/10, P2607): "Owner not on site" always asks the 2 final choices; nothing is saved until one is picked. */
+function ownerOffsitePick(p){
+  const pick = st => () => { if (!A.sheetProp || A.sheetProp.id !== p.id) return true;
+    if (st==='owner_agency'){ A.pendingStatus='owner_agency'; saveKnock({ quick:true }); return true; }
+    const note=($('#noteInput')||{}).value||''; setPending('owner_offsite'); renderSheet(); const ni=$('#noteInput'); if (ni) ni.value=note;
+    const ob=$('#ownerBox'); if (ob) ob.scrollIntoView({ behavior:'smooth', block:'center' }); return true; };
+  openModal({ title:'Owner not on site', body:'<p>Who did you talk to?</p>', actions:[
+    { label:'They speak with the owner', primary:true, onClick: pick('owner_offsite') },
+    { label:'They go through an agency', onClick: pick('owner_agency') },
+    { label:'Cancel' }] });
+}
 function setPending(st){ if (A.pendingStatus!==st) A.pendingWhen=null; A.pendingStatus=st; }
 function toastUndo(msg, onUndo){
   const el=$('#toast'); el.innerHTML = esc(msg)+' <button id="undoBtn" style="margin-left:10px;padding:10px 18px;min-height:44px;min-width:72px;border-radius:10px;border:0;font-weight:800;font-size:16px;background:#fff;color:#12202e">Undo</button>';
@@ -1896,6 +1916,12 @@ async function apUpdate(p, ap, patch, okMsg, btn){ A.openTimes = null;   /* v22.
   } catch(e){ toast(isAuthErr(e) ? 'Not saved · sign in again' : 'Not saved · no signal, try again'); }
   finally { A.apBusy=false; if (btn) btn.disabled=false; }
 }
+/* v90 (P2607): what the rep typed, plus the owner's name / phone for 'speaks with the owner' (the CRM sync reads these two lines) */
+function knockNote(st, p){
+  const typed = (($('#noteInput')||{}).value||'').trim(); if (st!=='owner_offsite') return typed;
+  const nm = String(A.ownerName!=null?A.ownerName:(p.owner_name||'')).trim(), ph = String(A.ownerPhone!=null?A.ownerPhone:(p.owner_phone||'')).trim();
+  return [typed, nm?'Owner name: '+nm:'', ph?'Owner phone: '+ph:''].filter(Boolean).join('\n');
+}
 async function saveKnock(opts){ A.openTimes = null;   /* v22.19 */
   const quick = !!(opts && opts.quick === true);   // v21: one-tap outcomes
   const p=A.sheetProp; const st=A.pendingStatus; if (!p||!st||A.savingKnock) return;
@@ -1903,7 +1929,7 @@ async function saveKnock(opts){ A.openTimes = null;   /* v22.19 */
   A.savingKnock=true; A.pendingStatus=null; const sb=$('#saveKnock'); if (sb) sb.disabled=true;
   let saved=null; const prev={ status:p.status, last_knock_at:p.last_knock_at, last_knock_by:p.last_knock_by, callback_at:p.callback_at, appointment_at:p.appointment_at };
   try {
-  const k = { property_id:p.id, user_id:A.me.id, status:st, note:$('#noteInput').value.trim(), lat:A.myPos?A.myPos[0]:null, lng:A.myPos?A.myPos[1]:null, accuracy_m:A.gpsAcc||null, callback_at: st==='callback'?A.pendingWhen:null, appointment_at: st==='appointment'?A.pendingWhen:null, text_ok: (st==='callback'||st==='interested'||st==='appointment') && !!A.pendingTextOk, source:'door', photos:(A.pendingPhotos||[]).slice(0,3) };
+  const k = { property_id:p.id, user_id:A.me.id, status:st, note:knockNote(st, p), lat:A.myPos?A.myPos[0]:null, lng:A.myPos?A.myPos[1]:null, accuracy_m:A.gpsAcc||null, callback_at: isFU(st)?A.pendingWhen:null, appointment_at: st==='appointment'?A.pendingWhen:null, text_ok: (st==='callback'||st==='interested'||st==='appointment') && !!A.pendingTextOk, source:'door', photos:(A.pendingPhotos||[]).slice(0,3) };
   saved = await DB.addKnock(k); A.pendingPhotos=[];
   if (quick && saved) DB.hold(saved.client_id);   // the Undo window: this knock is not sent until it closes
   // redraw from the phone's own copy right away; the network catch-up runs in the background (v16)
@@ -1911,7 +1937,7 @@ async function saveKnock(opts){ A.openTimes = null;   /* v22.19 */
   if (typeof routeAdvance==='function') routeAdvance(p.id);
   renderPins(); updateNext(); updateFollowBadge(); updateSyncPill();
   if (A.sheetProp===p) closeSheet();
-  const msg = { not_home:'Logged · not home', callback: k.text_ok ? 'Follow-up set · OK to text' : 'Follow-up set', interested:'Interested · saved', appointment:'Appointment set', signed:'Signed · saved', not_interested:'Logged', went_elsewhere:'Logged · went with somebody else', do_not_knock:'Marked do not knock' }[st];
+  const msg = { not_home:'Logged · not home', callback: k.text_ok ? 'Follow-up set · OK to text' : 'Follow-up set', interested:'Interested · saved', appointment:'Appointment set', signed:'Signed · saved', not_interested:'Logged', went_elsewhere:'Logged · went with somebody else', owner_offsite:'Owner not on site · follow-up set', owner_agency:'Logged · goes through an agency', do_not_knock:'Marked do not knock' }[st];
   const said = (msg||'Saved') + (A.online ? '' : ' · will sync when you have signal');
   if (quick && saved){
     toastUndo(said, async () => { if (await DB.undoKnock(saved.client_id, prev)){ A.props = await DB.listProperties(); A.knocks = await DB.listKnocks(); normalizeData(); renderPins(); updateNext(); updateFollowBadge(); updateSyncPill(); toast('Undone'); } else toast('Too late to undo'); });
@@ -1962,7 +1988,7 @@ function followItems(){
   const team = followTeam();
   const t0=startOfDay(now()), t1=t0+DAY;
   const mine = p => team || isMine(p);
-  const cb = A.props.filter(p => p.status==='callback' && p.callback_at && mine(p));
+  const cb = A.props.filter(p => isFU(p.status) && p.callback_at && mine(p));
   const openAp = openApOf;
   const ap = A.props.filter(p => { const a=openAp(p); return a && (team || apMine(a)); });
   const at = p => openAp(p).at;
@@ -2043,7 +2069,7 @@ function metrics(knocks, props){
     m.knocks++; m.days.add(dayKey(k.created_at)); const h=new Date(k.created_at).getHours(); m.byHour[h]++;
     const c = S[k.status] && S[k.status].contact; if (c){ m.contacts++; m.contactByHour[h]++; }
     if (FOLLOW[prevOf[k.id]]) m.followups++;
-    if (k.status==='callback') m.callbacks++;
+    if (isFU(k.status)) m.callbacks++;
     if (k.status==='appointment') m.appts++;
     if (k.status==='signed') m.signed++;
   }
@@ -2065,7 +2091,7 @@ function dayRows(knocksForUser){
     const d = dayKey(k.created_at); const r = byDay[d] ||= { day:d, t0:startOfDay(k.created_at), doors:0, contacts:0, callbacks:0, appts:0, signed:0, followups:0, early:0, mid:0, evening:0, first:null, last:null };
     r.doors++; const h = hourOf(k.created_at);
     if (S[k.status] && S[k.status].contact) r.contacts++;
-    if (k.status==='callback') r.callbacks++; if (k.status==='appointment') r.appts++; if (k.status==='signed') r.signed++;
+    if (isFU(k.status)) r.callbacks++; if (k.status==='appointment') r.appts++; if (k.status==='signed') r.signed++;
     if (FOLLOW[prevOf[k.id]]) r.followups++;
     if (h < EARLY_CUT) r.early++; else if (h < EVENING_CUT) r.mid++; else r.evening++;
     r.first = r.first==null ? h : Math.min(r.first, h); r.last = r.last==null ? h : Math.max(r.last, h);
@@ -2088,7 +2114,7 @@ function repSummary(uid, period){
   const rate = (arr) => arr.length ? arr.filter(k=>S[k.status]&&S[k.status].contact).length/arr.length : 0;
   const myAppts = A.appts.filter(a => a.user_id===uid && a.at>=t0 && a.at<t1 && a.at<now());
   const held = myAppts.filter(a=>a.status==='held').length, noShow = myAppts.filter(a=>a.status==='no_show').length;
-  const uEmail = (byId(A.users,uid)||{}).email; const overdue = A.props.filter(p => p.status==='callback' && (p.last_knock_by===uid || (uEmail && p.last_knock_by===uEmail)) && p.callback_at && p.callback_at < now()).length;
+  const uEmail = (byId(A.users,uid)||{}).email; const overdue = A.props.filter(p => isFU(p.status) && (p.last_knock_by===uid || (uEmail && p.last_knock_by===uEmail)) && p.callback_at && p.callback_at < now()).length;
   // appointment rate on follow-up knocks specifically (the lever behind "follow-ups per day")
   const prevS = {}; let fuK=0, fuA=0; for (const k of A.knocks.slice().sort((x,y)=>x.created_at-y.created_at)){ const pv=prevS[k.property_id]; if (k.user_id===uid && k.created_at>=t0 && k.created_at<t1 && (k.source||'door')==='door' && (pv==='callback'||pv==='interested'||pv==='appointment')){ fuK++; if (k.status==='appointment') fuA++; } prevS[k.property_id]=k.status; }
   return { uid, name:userName(uid), rows, days, doors, contacts, appts, signed, followups, hours, early, evening, fuApptRate: fuK?fuA/fuK:null,
@@ -2622,7 +2648,7 @@ function reminderTick(){
   if (!A.me) return;
   const t=now(); const team = followTeam();   // v22.20: reps = own only; managers = the Follow-ups switch
   for (const p of A.props){
-    if (p.status==='callback' && p.callback_at && (team || isMine(p))){
+    if (isFU(p.status) && p.callback_at && (team || isMine(p))){
       const dt=p.callback_at-t; if (dt>0 && dt<=15*60000) remind('cb:'+p.id+':'+p.callback_at, 'Follow-up in '+Math.round(dt/60000)+' min', p.address+' · '+ownerFirst(p), p.id);
       if (dt<0 && dt>-5*60000) remind('cbd:'+p.id+':'+p.callback_at, 'Follow-up is now', p.address+' · '+ownerFirst(p), p.id);
     }
@@ -4222,7 +4248,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v89';
+        const BUG_BUILD = 'v90';
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
