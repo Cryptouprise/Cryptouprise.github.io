@@ -4248,7 +4248,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v93';
+        const BUG_BUILD = 'v94';
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
@@ -4410,6 +4410,105 @@ window.CW_DECKS = [
         setInterval(() => { try { nextApptBar(); } catch (e) {} }, 30000);
         setTimeout(() => { try { nextApptBar(); } catch (e) {} }, 1200);
       } catch (e) { console.warn('rep day', e); }
+    })();
+
+    /* ---------- v94: "Put DoorBoss on your home screen" (Charles 2026-12-11, P2617) ---------- */
+    (() => {
+      try {
+        const SK = 'doorboss.install.snooze.v1';
+        const topw = () => { try { return (window.top && window.top.document) ? window.top : window; } catch (e) { return window; } };
+        const ua = navigator.userAgent || '';
+        const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+        const isAndroid = /Android/.test(ua);
+        const iosNotSafari = isIOS && (/CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|Instagram|GSA\/|Line\/|Snapchat/.test(ua) || !/Safari/.test(ua));
+        function installed() {
+          for (const w of [window, topw()]) {
+            try { if (w.navigator.standalone === true) return true; if (w.matchMedia && w.matchMedia('(display-mode: standalone)').matches) return true; } catch (e) {}
+          }
+          return false;
+        }
+        /* Android Chrome hands us its install box when it is ready; the app sits in a frame, so listen on the outer page too */
+        let deferred = null;
+        for (const w of new Set([window, topw()])) {
+          try { w.addEventListener('beforeinstallprompt', e => { try { e.preventDefault(); } catch (e2) {} deferred = e; }); w.addEventListener('appinstalled', () => { deferred = null; snooze(3650); }); } catch (e) {}
+        }
+        function snooze(days) { try { localStorage.setItem(SK, String(Date.now() + days * 86400000)); } catch (e) {} }
+        function snoozed() { try { return Number(localStorage.getItem(SK) || 0) > Date.now(); } catch (e) { return false; } }
+        const say = m => { try { toast(m); } catch (e) {} };
+
+        function pics() {
+          const frame = (inner, label, tone) => '<div style="flex:1;text-align:center;min-width:0"><div style="margin:0 auto;width:108px;height:180px;border:3px solid #33414f;border-radius:16px;overflow:hidden;background:#dfe8ee;display:flex;flex-direction:column">' + inner + '</div><div style="font-size:12px;font-weight:700;margin-top:6px;color:' + tone + '">' + label + '</div></div>';
+          const head = '<div style="background:#fff;padding:4px 6px;font-size:9px;font-weight:800;color:#12202e;text-align:left;border-bottom:1px solid #c9d3da"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#f05a1a;margin-right:3px"></span>DoorBoss</div>';
+          const map = '<div style="flex:1;position:relative"><span style="position:absolute;left:22px;top:26px;width:9px;height:9px;border-radius:50%;background:#e02438"></span><span style="position:absolute;left:60px;top:48px;width:9px;height:9px;border-radius:50%;background:#14883f"></span><span style="position:absolute;left:38px;top:74px;width:9px;height:9px;border-radius:50%;background:#2f7fe0"></span></div>';
+          const before = '<div style="background:#9aa5ae;color:#fff;font-size:8px;padding:5px 4px;white-space:nowrap;overflow:hidden">🔒 website address</div>' + head + map + '<div style="background:#9aa5ae;color:#fff;font-size:9px;padding:4px;letter-spacing:6px">‹ › ↑</div>';
+          const after = head + map + '<div style="background:#fff;border-top:1px solid #c9d3da;font-size:8px;padding:5px 2px;color:#12202e">Map · Follow-ups · Me</div>';
+          return '<div id="instPics" style="display:flex;gap:10px;margin:10px 0 4px">' + frame(before, 'NOW: a web page, with the website bar', '#b3261e') + frame(after, 'AFTER: its own icon, full screen', '#14883f') + '</div>';
+        }
+        function steps() {
+          const li = a => '<ol id="instSteps" style="margin:8px 0 0 20px;padding:0;font-size:15px;line-height:1.45">' + a.map(x => '<li style="margin-bottom:6px">' + x + '</li>').join('') + '</ol>';
+          const last = 'Close this page. From now on, <b>open DoorBoss from the new icon on your home screen</b>, not from the link.';
+          if (isIOS) return li([
+            (iosNotSafari ? '<b>First open this page in Safari</b> (the blue compass). This does not work from inside a text message or another app. Then: tap' : 'Tap') + ' the <b>Share</b> button: the square with the arrow pointing up, at the bottom of Safari. If you do not see it, tap the three dots first.',
+            'Scroll down and tap <b>Add to Home Screen</b>.',
+            'Tap <b>Add</b> (top right).',
+            last + ' You may need to sign in one more time there.']);
+          if (isAndroid) return li([
+            (deferred ? 'Tap <b>Install DoorBoss</b> below, then <b>Install</b>.' : 'In Chrome, tap the <b>three dots</b> (top right).'),
+            (deferred ? 'If nothing shows, tap the <b>three dots</b> in Chrome (top right), then <b>Install app</b> or <b>Add to Home screen</b>.' : 'Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.'),
+            last]);
+          return li(['In Chrome or Edge, click the <b>install icon</b> at the right end of the address bar (or the menu, then <b>Install DoorBoss</b>).', 'On a phone, open DoorBoss on the phone itself and tap this button there.']);
+        }
+        function openInstall() {
+          if (typeof openModal !== 'function') return;
+          const w = document.createElement('div'); w.id = 'instBody';
+          w.innerHTML = '<div class="muted" style="font-size:13px">One time, about 20 seconds. DoorBoss gets its own icon and opens full screen, like any other app.</div>' + pics() + steps() + '<div id="instWarn" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:#fff3cd;color:#5c4400;font-size:13px"></div>';
+          const acts = [{ label: 'Not now', onClick: () => { snooze(3); } }];
+          if (isAndroid && deferred) acts.push({ label: 'Install DoorBoss', primary: true, onClick: async () => {
+            const d = deferred; let out = '';
+            try { d.prompt(); const c = await d.userChoice; out = (c && c.outcome) || ''; } catch (e) {}
+            if (out === 'accepted') { deferred = null; snooze(3650); say('Installed. Open DoorBoss from the icon on your home screen.'); return true; }
+            say('Not installed yet. Use the three dots in Chrome, then Install app.'); return false;
+          } });
+          else acts.push({ label: 'I did it', primary: true, onClick: () => { snooze(1); say('Now open DoorBoss from the icon on your home screen'); } });
+          openModal({ title: '📲 Put DoorBoss on your home screen', body: w, actions: acts });
+          /* iPhone keeps the icon app's data apart from Safari: unsent knocks must go out before he switches */
+          try { if (isIOS && typeof DB !== 'undefined' && DB.queueLength) Promise.resolve(DB.queueLength()).then(n => { const el = document.getElementById('instWarn'); if (el && n > 0) { el.style.display = 'block'; el.textContent = 'First: you have ' + n + ' knock' + (n === 1 ? '' : 's') + ' not sent yet. Get signal and tap Sync before you switch to the icon.'; } }).catch(() => {}); } catch (e) {}
+        }
+        window.doorbossInstall = { open: openInstall, installed: installed };
+
+        /* Me tab: the same help any time, until it runs from the icon */
+        function inject() {
+          const host = document.getElementById('view-me') || document.getElementById('meWrap');
+          if (!host) return;
+          const old = host.querySelector('#installBtn');
+          if (installed()) { if (old) old.remove(); return; }
+          if (old) return;
+          const b = document.createElement('button');
+          b.id = 'installBtn'; b.type = 'button'; b.className = 'btn block';
+          b.style.cssText = 'margin:16px 14px 0;min-height:52px;font-size:16px;width:calc(100% - 28px)';
+          b.textContent = '📲 Put DoorBoss on your home screen';
+          b.onclick = openInstall;
+          const bug = host.querySelector('#bugBtn');
+          if (bug) host.insertBefore(b, bug); else host.appendChild(b);
+        }
+        try { const _rmv2 = renderMeView; renderMeView = function () { const r = _rmv2.apply(this, arguments); try { inject(); } catch (e) {} return r; }; } catch (e) {}
+        try { inject(); } catch (e) {}
+
+        /* one pop-up on a phone that is not running from the icon; never over a house card, another dialog or the sign-in wall */
+        if ((isIOS || isAndroid) && !installed() && !snoozed()) {
+          let tries = 0;
+          const tick = () => {
+            try {
+              if (installed() || snoozed()) return;
+              const m = document.getElementById('modal');
+              const busy = (m && !m.hidden) || (typeof A !== 'undefined' && A && (A.sheetProp || !A.me)) || document.querySelector('.authwall');
+              if (!busy) { snooze(3); openInstall(); return; }   /* shown = quiet for 3 days even if he just closes the app */
+            } catch (e) {}
+            if (++tries < 40) setTimeout(tick, 2000);
+          };
+          setTimeout(tick, 3500);
+        }
+      } catch (e) { console.warn('install help', e); }
     })();
 
     /* ---------- A4 remember the map ---------- */
