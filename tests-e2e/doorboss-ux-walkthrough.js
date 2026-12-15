@@ -110,7 +110,8 @@ async function shot(page, name) {
     }
     return bad.slice(0, 6);
   });
-  log(`saved ${path.basename(f)}${ov.length ? '  OVERFLOW: ' + ov.join(', ') : ''}`);
+  const shifted = await page.evaluate(() => { const a = document.getElementById('app'), m = document.querySelector('#app > main'); return (a ? a.scrollTop : 0) + (m ? m.scrollTop : 0); });   // v95: the app frame must never be scrolled
+  log(`saved ${path.basename(f)}${ov.length ? '  OVERFLOW: ' + ov.join(', ') : ''}${shifted ? '  APP-FRAME-SCROLLED: ' + shifted + 'px' : ''}`);
 }
 
 async function smallTargets(page, label) {
