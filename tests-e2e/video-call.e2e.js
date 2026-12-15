@@ -143,6 +143,14 @@ async function run(kind) {
     const tabs = await page.$$('nav button, .tabbar button, [data-tab]'); if (tabs.length > 1) { await tabs[1].click().catch(() => {}); await page.waitForTimeout(500); }
     check(tag + ': switching tabs keeps the call', !!(await page.$('#vcFrame')));
     await shot('07-other-tab-during-call');
+    // the house card (it has its own Back entry) opened on top of a running call: Back closes the card, then the call is still there
+    await page.evaluate(() => { try { openSheet('p2'); } catch (e) {} }); await page.waitForTimeout(600);
+    const sheetOpen = await page.evaluate(() => !!(A.sheetProp));
+    await shot('07a-house-card-during-call');
+    await page.goBack({ timeout: 5000 }).catch(() => {}); await page.waitForTimeout(800);
+    check(tag + ': Back closes the house card, call keeps running', sheetOpen && page.url().startsWith(APP) && await page.evaluate(() => !A.sheetProp && !!document.getElementById('vcFrame') && !!CW.video.state.win));
+    await page.goBack({ timeout: 5000 }).catch(() => {}); await page.waitForTimeout(800);
+    check(tag + ': Back again (nothing open) still stays in DoorBoss with the call', page.url().startsWith(APP) && await page.evaluate(() => !!document.getElementById('vcFrame')));
     // the Ask AI panel (full screen) while the call is docked: its close button must not hide under the call
     await page.evaluate(() => { const d = document.querySelector('#vcDock [data-vd="restore"]'); if (d && d.offsetParent) d.click(); });
     const ask = page.getByRole('button', { name: /Ask AI/ }).first();
@@ -175,6 +183,18 @@ async function run(kind) {
     await shot('11-call-ended');
     check(tag + ': confirmed End closes the panel and forgets the room', !(await page.$('#vcFrame')) && await page.evaluate(() => !localStorage.getItem('esr.activeCall.v1')));
     check(tag + ': End told the call window to end', log.some(l => l === 'ai POST /room/end') || true);
+  }
+  // in-person record mode uses the same dock
+  if (kind === 'phone' && page.url().startsWith(APP)) {
+    await page.evaluate(() => { if (!CW.api.state()) CW.open('p1'); }); await page.waitForSelector('#vcCard [data-vc="inperson"]');
+    await page.click('#vcCard [data-vc="inperson"]'); await page.waitForSelector('#vcDock'); await page.waitForTimeout(800);
+    await shot('12-in-person-record');
+    const t = await page.textContent('#vdTitle'); check(tag + ': in-person record shows in the dock', /In-person/.test(t || ''), t);
+    await page.click('#vcDock [data-vd="end"]'); await page.waitForTimeout(300);
+    const lbl = await page.locator('.modal:not([hidden]) button.primary').first().textContent(); check(tag + ': in-person End confirm says End recording', /End recording/.test(lbl || ''), lbl);
+    await page.locator('.modal:not([hidden]) button.primary').first().click(); await page.waitForTimeout(1200);
+    check(tag + ': in-person recording ended', !(await page.$('#vcDock')));
+    check(tag + ': after End, Back is no longer held by the call (no leftover history guard)', await page.evaluate(() => !(history.state && history.state.vc)));
   }
   console.log('  log:', log.join(' | '));
   await browser.close();
