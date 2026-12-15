@@ -3,7 +3,7 @@
    Run:  python3 -m http.server 8104 --bind 127.0.0.1   (from the repo root)   then
          NODE_PATH=/path/to/node_modules node tests-e2e/assistant-actions.cjs [page=/doorboss/index.prod.html] [shots=./shots] [tag=after]  */
 const { chromium, devices } = require('playwright');
-const PORT = 8104, PAGE = process.argv[2] || '/doorboss/index.prod.html', SHOTS = process.argv[3] || './shots', TAG = process.argv[4] || 'after';
+const PORT = process.env.PORT || 8104, PAGE = process.argv[2] || '/doorboss/index.prod.html', SHOTS = process.argv[3] || './shots', TAG = process.argv[4] || 'after';
 const fs = require('fs'); fs.mkdirSync(SHOTS, { recursive: true });
 const ME = { id: 'aaaaaaaa-0000-0000-0000-000000000001', name: 'Alice Rep', email: 'alice@example.com', role: 'rep', company_id: '11111111-1111-1111-1111-111111111111' };
 const LEAD = 'a0000000-0000-0000-0000-00000000000a';
