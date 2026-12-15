@@ -3495,14 +3495,57 @@ window.CW_DECKS = [
     /* v58 (field audit A5): the screen stays awake while a call or in-person recording runs (before, only GPS tracking held it; a rep who said Not now to GPS could lose the recording when the screen locked) */
     async function callWake(on) { try { if (on) { if (!V.wake && navigator.wakeLock) { V.wake = await navigator.wakeLock.request('screen'); V.wake.addEventListener('release', () => { V.wake = null; }); } } else { if (V.wake) V.wake.release(); V.wake = null; } } catch (e) { V.wake = null; } }
     document.addEventListener('visibilitychange', () => { try { if (!document.hidden && winOpen()) callWake(true); } catch (e) {} });
-    function undock() { callWake(false); try { if (V.frame) V.frame.remove(); } catch (e) {} V.frame = null; try { document.documentElement.classList.remove('vc-docked'); } catch (e) {} }
-    function dock() {   /* the call panel: right column on a wide screen, top band on a phone; lives on <body> so a workspace re-render never reloads the call */
-      undock(); const fr = document.createElement('iframe'); fr.id = 'vcFrame'; fr.title = 'Call'; fr.setAttribute('allow', 'camera; microphone; autoplay; display-capture; speaker-selection');
-      fr.src = AI_BASE + '/call?o=' + encodeURIComponent(location.origin) + '&embed=1'; document.body.appendChild(fr); document.documentElement.classList.add('vc-docked'); V.frame = fr; return fr.contentWindow;
+    /* v95 (12/15, Chase: "whenever you actually go on a video, it takes over the left side of the screen, and you can't access the close button"):
+       the call panel is now a DOCK with its own always-visible bar (Minimize / Show call / End). The page itself (#app) is shrunk to the space the dock does
+       not use, so the dock never sits on top of DoorBoss's own buttons (Close, outcome bar, tabs). Phone: a band at the top (notch-safe); wide screen or a
+       phone on its side: a column on the right. Minimized = one slim bar at the top; the call (audio, recording, AI) keeps running inside it. The iframe is
+       never moved in the page (moving an iframe reloads it = drops the call); minimizing only resizes it. */
+    function undock() { callWake(false); guardOff(); try { const d = document.getElementById('vcDock'); if (d) d.remove(); else if (V.frame) V.frame.remove(); } catch (e) {} V.frame = null; V.min = false; try { document.documentElement.classList.remove('vc-docked', 'vc-min'); } catch (e) {} relayout(); }
+    function dock() {   /* lives on <body> so a workspace re-render never reloads the call */
+      undock(); injectCss(); const d = document.createElement('div'); d.id = 'vcDock'; d.setAttribute('role', 'region'); d.setAttribute('aria-label', 'Video call');
+      d.innerHTML = '<div class="vd-bar"><span class="vd-t" id="vdTitle"></span><button type="button" data-vd="min" aria-label="Minimize the call (it keeps running)">▾ Minimize</button><button type="button" data-vd="restore" aria-label="Show the call">▴ Show call</button><button type="button" class="vd-end" data-vd="end">End</button></div>';
+      const fr = document.createElement('iframe'); fr.id = 'vcFrame'; fr.title = 'Call'; fr.setAttribute('allow', 'camera; microphone; autoplay; display-capture; speaker-selection');
+      fr.src = AI_BASE + '/call?o=' + encodeURIComponent(location.origin) + '&embed=1'; d.appendChild(fr); d.addEventListener('click', onDockClick); document.body.appendChild(d);
+      document.documentElement.classList.add('vc-docked'); V.frame = fr; V.min = false; dockBar(); relayout(); setTimeout(guardOn, 0); return fr.contentWindow;
     }
+    function relayout() { setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60); }   // the map re-measures itself after #app changes size
+    function setMin(on) { if (!V.frame) return; V.min = !!on; document.documentElement.classList.toggle('vc-min', V.min); dockBar(); relayout(); }
+    function showCall() { if (V.frame) setMin(false); else { try { V.win && V.win.focus(); } catch (e) {} } }
+    function dockBar() {
+      const t = document.getElementById('vdTitle'); if (!t) return; const s = V.s;
+      const st = !s ? 'connecting…' : V.inperson ? (s.status === 'live' ? 'recording' : 'getting ready…') : s.status === 'live' ? (s.remote ? 'homeowner on' : 'waiting for homeowner') : s.status === 'fatal' ? 'could not start' : 'starting…';
+      const txt = (V.inperson ? '● In-person' : '📹 Call') + (V.client ? ' · ' + V.client : '') + ' · ' + st;
+      if (t.textContent !== txt) t.textContent = txt;
+    }
+    function askEnd() {   /* the dock's End: one confirm (a stray tap never hangs up on the homeowner); the call runs until they say yes */
+      const title = V.inperson ? 'End the in-person recording?' : 'End the video call?';
+      const msg = V.inperson ? 'The recording stops and is saved to this client.' : 'This hangs up for you and the homeowner.';
+      const go = () => { endCall(false); };
+      if (typeof confirmBox === 'function') confirmBox(title, msg, go, V.inperson ? 'End recording' : 'End call'); else if (window.confirm(msg)) go();
+    }
+    function onDockClick(e) { const b = e.target.closest('[data-vd]'); if (!b) return; const a = b.dataset.vd; try { if (a === 'min') setMin(true); else if (a === 'restore') setMin(false); else if (a === 'end') askEnd(); } catch (err) { console.warn('call dock', err); } }
+    /* v95 (12/15, Chase: "If you hit back on anything, it takes you out of everything, and then you have to ... click rejoin call"): while a call runs, one
+       history entry of ours sits on top, so Back never leaves DoorBoss. Back now: closes a pop-up, then minimizes the call, then closes the client screen;
+       the call keeps running every time. Only End (with its confirm) hangs up. The house card's own entry ({db:'sheet'}) stacks on top of ours and still works. */
+    const onGuard = () => { try { return !!(history.state && history.state.vc); } catch (e) { return false; } };
+    function guardOn() { try { if (!V.frame || !winOpen() || onGuard() || (typeof A !== 'undefined' && A && A._sheetHist)) return; history.pushState({ vc: 1 }, ''); } catch (e) {} }
+    function guardOff() { try { if (onGuard()) { V.ignorePop = (V.ignorePop || 0) + 1; history.back(); } } catch (e) {} }
+    window.addEventListener('popstate', () => {
+      try {
+        if (V.ignorePop > 0) { V.ignorePop--; return; }
+        if (!V.frame || !winOpen() || onGuard()) return;   // on our entry = something above it (the house card) was closed: not ours to handle
+        const m = document.getElementById('modal');
+        if (m && !m.hidden && typeof closeModal === 'function') closeModal();
+        else if (document.getElementById('cwShow') || document.getElementById('pzOverlay')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        else if (!V.min) setMin(true);
+        else if (CW.api.state()) CW.close();
+        else { try { toast('Your call is still on. Tap End at the top to hang up.'); } catch (e) {} }
+        history.pushState({ vc: 1 }, '');
+      } catch (e) { console.warn('call back', e); }
+    });
     function resetWin(msg, keepFrame) { clearInterval(V.poll); V.poll = null; V.win = null; V.s = null; V.lastConsent = null; V.msg = msg || ''; if (!keepFrame) undock(); }
     function start(rejoinRoom, mode) {
-      if (winOpen()) { try { if (V.frame) V.frame.scrollIntoView({ block: 'nearest' }); else V.win.focus(); } catch (e) {} return; }
+      if (winOpen()) { showCall(); return; }
       V.rejoin = rejoinRoom || ''; V.lost = null; if (!rejoinRoom) { V.last = null; V.inperson = mode === 'inperson'; }
       if (!rejoinRoom) { try { const C0 = CW.api.state(); const p0 = CW.api.prop ? CW.api.prop() : null; V.cid = (C0 && C0.id) || ''; V.client = str(p0 && p0.owner_name, 60); actSave(null);
         if (V.inperson && C0 && !C0.live) { const sb = document.querySelector('[data-cw="start"]'); if (sb) sb.click(); } } catch (e) {} }   /* v56: in person = the call has started (the top shows Live, not "Start call") */   // the "still open" note is cleared once we (re)open a window
@@ -3517,6 +3560,7 @@ window.CW_DECKS = [
           const pw = CW.present && CW.present.state && CW.present.state.win; const open = !!(pw && !pw.closed);
           if (open !== !!V.slidesOpen) { V.slidesOpen = open; post({ type: 'slides', open }); paint(); }
         } catch (e) {}
+        guardOn();   /* v95: re-arm Back protection (e.g. after the house card used the top entry) */
       }, 1500); paint();
     }
     function endCall(quiet) { actSave(null); V.lost = null; V.last = null; setTimeout(() => { V.recsFor = null; paint(); }, 150000); post({ type: 'end' }); try { if (V.win && !V.frame && !V.win.closed) setTimeout(() => { try { V.win && V.win.close(); } catch (e) {} }, 700); } catch (e) {} setTimeout(() => { undock(); paint(); }, 700); resetWin(quiet ? '' : 'Call ended.', true);   /* the panel gets 700 ms to act on 'end' (leave the room, delete it) before it is removed */ if (!quiet) paint(); }
@@ -3577,7 +3621,7 @@ window.CW_DECKS = [
       } catch (err) { console.warn('call window message', err); }
     });
 
-    const CSS = '.vc-tx{max-height:150px;overflow:auto;background:#f4f6f8;border-radius:8px;padding:8px;font-size:13px;margin-top:6px}.vc-tx div{margin:2px 0}.vc-tx b{color:#46525e}.vc-sug{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px;border:1px solid #dfe5ea;border-radius:10px;margin-top:6px}.vc-sug small{display:block;color:#5a6773}.vc-sug .btn{min-height:44px}.vc-msg{margin:6px 0;padding:8px;border-radius:8px;background:#fff4ee;color:#8a3c0f;font-size:13px}.vc-ok{color:#0b7a68;font-weight:700;font-size:13px}#vcFrame{position:fixed;z-index:2147483000;border:0;background:#0b141d;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 8px 30px rgba(0,0,0,.35)}@media (min-width:1000px){#vcFrame{top:0;right:0;width:440px;height:100vh;height:100dvh}html.vc-docked #cwRoot{padding-right:448px}}@media (max-width:999px){#vcFrame{top:0;left:0;width:100%;height:46vh;height:46dvh}html.vc-docked #cwRoot{padding-top:46vh;padding-top:46dvh}html.vc-docked .cw-top{top:46vh;top:46dvh}}#vcBanner{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483001;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100% - 24px);background:#12202e;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:14px}#vcBanner .btn{min-height:40px}';
+    const CSS = '.vc-tx{max-height:150px;overflow:auto;background:#f4f6f8;border-radius:8px;padding:8px;font-size:13px;margin-top:6px}.vc-tx div{margin:2px 0}.vc-tx b{color:#46525e}.vc-sug{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px;border:1px solid #dfe5ea;border-radius:10px;margin-top:6px}.vc-sug small{display:block;color:#5a6773}.vc-sug .btn{min-height:44px}.vc-msg{margin:6px 0;padding:8px;border-radius:8px;background:#fff4ee;color:#8a3c0f;font-size:13px}.vc-ok{color:#0b7a68;font-weight:700;font-size:13px}#vcDock{position:fixed;z-index:2147483000;top:0;left:0;right:0;box-sizing:border-box;display:flex;flex-direction:column;background:#0b141d;color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 6px 24px rgba(0,0,0,.35);padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);height:var(--vcH)}.vd-bar{flex:none;display:flex;align-items:center;gap:6px;height:48px;padding:0 8px;box-sizing:border-box;font-family:var(--font-body,system-ui)}.vd-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;font-size:14px}.vd-bar button{flex:none;min-height:40px;min-width:44px;padding:0 12px;border:0;border-radius:10px;background:#24384c;color:#fff;font:700 14px var(--font-body,system-ui);cursor:pointer}.vd-bar .vd-end{background:#d0342c}#vcDock [data-vd=restore],html.vc-min #vcDock [data-vd=min]{display:none}html.vc-min #vcDock [data-vd=restore]{display:inline-block}#vcFrame{flex:1 1 auto;min-height:0;width:100%;border:0;background:#0b141d;display:block}html.vc-min #vcFrame{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;flex:none}html.vc-docked{--vcH:calc(50vh + env(safe-area-inset-top,0px));--vcH:calc(50dvh + env(safe-area-inset-top,0px));padding-top:0!important}html.vc-docked.vc-min{--vcH:calc(48px + env(safe-area-inset-top,0px))}html.vc-docked #app{margin-top:var(--vcH);height:calc(100% - var(--vcH))}html.vc-docked #askPanel{top:var(--vcH);padding-top:0}html.vc-docked #repNextBar{top:calc(var(--vcH) + 58px)!important}@media (min-width:1000px),(orientation:landscape) and (max-height:560px){html.vc-docked:not(.vc-min){--vcW:440px;padding-top:env(safe-area-inset-top,0px)!important}html.vc-docked:not(.vc-min) #vcDock{left:auto;width:var(--vcW);height:100%;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) 0}html.vc-docked:not(.vc-min) #app{margin-top:0;height:100%;width:calc(100% - var(--vcW))}html.vc-docked:not(.vc-min) #askPanel{top:0;right:var(--vcW);padding-top:env(safe-area-inset-top,0px)}html.vc-docked:not(.vc-min) #repNextBar{top:58px!important}html.vc-docked:not(.vc-min) #repNextBar,html.vc-docked:not(.vc-min) #routePick,html.vc-docked:not(.vc-min) #guideBar{right:calc(var(--vcW) + 8px)!important}html.vc-docked:not(.vc-min) #selBar{left:calc((100% - var(--vcW)) / 2)!important}}@media (orientation:landscape) and (max-height:560px) and (max-width:999px){html.vc-docked:not(.vc-min){--vcW:46vw}}#vcBanner{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));z-index:2147483001;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100% - 24px);background:#12202e;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:14px}#vcBanner .btn{min-height:40px}';
     function body() {
       const C = CW.api.state(), consent = !!(C && C.consent.rec), s = V.s;
       if (winOpen()) {
@@ -3607,7 +3651,7 @@ window.CW_DECKS = [
     /* v56: the bar that follows the rep around DoorBoss while a call is open (client screen closed) or still open after Back / a reload */
     function banner() {
       let el = document.getElementById('vcBanner'); const wsOpen = !!CW.api.state(); const live = winOpen(); const lost = !live && alive(V.lost);
-      if (wsOpen || (!live && !lost)) { if (el) el.remove(); return; }
+      if (wsOpen || (!live && !lost) || (live && V.frame)) { if (el) el.remove(); return; }   /* v95: a docked call has its own bar; this bar is now the pop-out fallback + the Rejoin offer, at the TOP */
       if (!el) { el = document.createElement('div'); el.id = 'vcBanner'; el.setAttribute('role', 'status'); document.body.appendChild(el); el.addEventListener('click', onBannerClick); }
       const who = V.client ? ' with ' + esc(V.client) : '';
       const h = live ? '<b>' + (V.inperson ? '● Recording in person' : '📞 Call in progress') + who + '</b><button type="button" class="btn sm primary" data-vb="back">Back to the call</button><button type="button" class="btn sm danger" data-vb="end">' + (V.armEnd && Date.now() - V.armEnd < 4000 ? 'Tap again to end' : 'End') + '</button>'
@@ -3618,7 +3662,7 @@ window.CW_DECKS = [
     function onBannerClick(e) {
       const b = e.target.closest('[data-vb]'); if (!b) return; const a = b.dataset.vb;
       try {
-        if (a === 'back') { if (!openClient()) { try { if (V.frame) V.frame.scrollIntoView({ behavior: 'smooth', block: 'start' }); else if (V.win) V.win.focus(); } catch (x) {} } }
+        if (a === 'back') { if (!openClient()) showCall(); }
         else if (a === 'rejoin') { if (alive(V.lost)) { const room = V.lost.room; openClient(); start(room); } else { V.lost = null; actSave(null); } }
         else if (a === 'endlost') endLost();
         else if (a === 'end') { if (V.armEnd && Date.now() - V.armEnd < 4000) { V.armEnd = 0; endCall(false); } else { V.armEnd = Date.now(); setTimeout(() => { if (V.armEnd && Date.now() - V.armEnd >= 4000) V.armEnd = 0; banner(); }, 4100); } }
@@ -3627,7 +3671,7 @@ window.CW_DECKS = [
     }
     // three parts (status+buttons / transcript / AI suggestions), each rewritten only when its own HTML changed, so a new transcript line never swaps the Use/No buttons out from under a tap
     function paint() {
-      try { banner(); } catch (e) {}
+      try { banner(); dockBar(); } catch (e) {}
       const card = document.getElementById('vcCard'); if (!card) return; const p = body().split('\u0001'); while (p.length < 3) p.push('');
       if (!card.querySelector('#vcP0')) { card.innerHTML = '<h3>Video call</h3><div id="vcP0"></div><div id="vcP1"></div><div id="vcP2"></div>'; V.html = ['', '', '']; }
       for (let i = 0; i < 3; i++) if (V.html[i] !== p[i]) { card.querySelector('#vcP' + i).innerHTML = p[i]; V.html[i] = p[i]; }
@@ -3642,7 +3686,7 @@ window.CW_DECKS = [
         else if (a === 'play') playRec(b.dataset.rid);
         else if (a === 'rejoin') { if (alive(V.lost)) start(V.lost.room); else { V.lost = null; paint(); } }
         else if (a === 'endlost') endLost();   // the window is gone but the room is open: end it for everyone from here
-        else if (a === 'show') { try { if (V.frame) V.frame.scrollIntoView({ behavior: 'smooth', block: 'start' }); else V.win && V.win.focus(); } catch (x) {} }
+        else if (a === 'show') showCall();
         else if (a === 'leave') {   // two taps: one stray tap must not hang up on the homeowner
           if (V.armEnd && Date.now() - V.armEnd < 4000) { V.armEnd = 0; endCall(false); }
           else { V.armEnd = Date.now(); paint(); setTimeout(() => { if (V.armEnd && Date.now() - V.armEnd >= 4000) { V.armEnd = 0; paint(); } }, 4100); }
@@ -3667,7 +3711,7 @@ window.CW_DECKS = [
     });
     /* v56: closing the client screen no longer hangs up on the homeowner: the call keeps running and the bar offers Back to the call / End.
        A panel that never got a call going (an error) is put away. */
-    CW.hooks.onClose.push(function () { if (winOpen() && V.s && V.s.status === 'fatal') endCall(true); setTimeout(() => { try { injectCss(); banner(); } catch (e) {} }, 0); });
+    CW.hooks.onClose.push(function () { if (winOpen() && V.s && V.s.status === 'fatal') endCall(true); else if (V.frame && !V.min && window.matchMedia && matchMedia('(max-width:999px) and (orientation:portrait)').matches) setMin(true);   /* v95: leaving the client screen on a phone gives the map back; the call keeps going in the slim bar */ setTimeout(() => { try { injectCss(); banner(); } catch (e) {} }, 0); });
     /* v56: leaving the page no longer ends the room (the call panel itself leaves and keeps the room open); it is remembered, so the next open offers Rejoin */
     window.addEventListener('pagehide', () => { try { actRemember(); } catch (e) {} });
     window.addEventListener('beforeunload', e => { try { if (winOpen() && V.s && V.s.status === 'live') { e.preventDefault(); e.returnValue = ''; } } catch (x) {} });
@@ -4248,7 +4292,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v94';
+        const BUG_BUILD = 'v95';
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
