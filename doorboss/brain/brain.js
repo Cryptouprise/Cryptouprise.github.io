@@ -88,13 +88,13 @@ function findLead(q){var m=LEADS.filter(function(l){return q.indexOf(l.name.spli
 function ask(q){q=String(q||'').trim();if(!q)return;push({r:'me',t:q});S.msgCount++;var lq=q.toLowerCase(),l=findLead(lq);
  typing(function(){
   var p=null;
+  if(S.awaitFeedback){S.awaitFeedback=false;fileTicket(q);say('Thanks — logged it for the tech desk. I\'ll tell you when it\'s fixed.');save();return}
   if(/void/.test(lq))p='void';else if(/contract|agreement|sign/.test(lq))p='contract';else if(/support|bug|slow|broken/.test(lq))p='support';
   else if(/note/.test(lq))p='note';else if(/tag|stage|hot/.test(lq))p='tag';else if(/alert|manager|notify/.test(lq))p='alert';
   if(p){say(p==='support'?'I drafted a message to support. Approve and I\'ll file it.':'Here\'s what I\'ll do for '+l.name+'. Tap approve when it looks right.');push({r:'card',p:p,lead:l.id,state:'pending',det:p==='support'&&lq.length>14?'Message support desk: "'+q+'"':null})}
   else if(/plan|day|today/.test(lq)){say('2 appointments: Kevin Liu at 10:30 and the Ortiz table at 3. 4 follow-ups with phones to call while driving. Then Gloria Bennett and the Hendersons have no phone, so they\'re knocks. Opening My Day.');setTimeout(function(){go('day')},1600)}
   else if(/record/.test(lq)){say('Opening the door recorder. Remember: ask first.');setTimeout(function(){go('rec')},1000)}
   else if(/dispo|outcome/.test(lq)){say('Opening the disposition sheet.');setTimeout(function(){go('dispo')},900)}
-  else if(S.awaitFeedback){S.awaitFeedback=false;fileTicket(q);say('Thanks — logged it for the tech desk. I\'ll tell you when it\'s fixed.')}
   else say('Got it. I can send or void contracts, add GHL notes, tags, stages and alerts, text support, or plan your day. Try a chip above.');
   if(!S.asked&&S.msgCount>=2&&!S.awaitFeedback){S.asked=true;S.awaitFeedback=true;setTimeout(function(){say('Quick one: anything in the app slowing you down? Just tell me and I\'ll pass it to the team.')},1400)}
   save()},650)}
@@ -105,7 +105,7 @@ $('#form').onsubmit=function(e){e.preventDefault();var v=$('#inp').value;$('#inp
 var wave=$('#wave');for(var i=0;i<28;i++)wave.appendChild(document.createElement('i'));
 var live=false,waveT=null,rec=null,simT=null,heard='';
 function animWave(on){clearInterval(waveT);$$('#wave i').forEach(function(b){b.style.height='6px'});if(on)waveT=setInterval(function(){$$('#wave i').forEach(function(b,i){b.style.height=(6+Math.abs(Math.sin(Date.now()/180+i*.6))*22*Math.random()+4)+'px'})},90)}
-var SIM=['send the contract to dana whitfield','plan my day','add a note on ortiz they want a callback','text support the map is slow'];
+var SIM=['add a note on ortiz they want a callback','tag kevin liu as hot','send the contract to dana whitfield','plan my day'];
 function startTalk(){if(live)return;live=true;heard='';$('#mic').classList.add('live');animWave(true);$('#micHint').textContent='Listening… release or tap to send';
  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(SR&&!window.__brainSim){try{rec=new SR();rec.interimResults=true;rec.onresult=function(e){heard=Array.prototype.map.call(e.results,function(r){return r[0].transcript}).join(' ');$('#inp').value=heard};rec.onerror=function(){rec=null;sim()};rec.start();return}catch(e){rec=null}}
@@ -139,7 +139,7 @@ function renderKB(){$('#kb').innerHTML=LANES.map(function(L){var ts=S.tasks.filt
  $$('#kb .tk').forEach(dragify)}
 function dragify(el){el.addEventListener('pointerdown',function(e){if(e.button>0)return;var sx=e.clientX,sy=e.clientY,started=false,r=el.getBoundingClientRect(),ghost,ph,over=null;
  function mv(ev){var dx=ev.clientX-sx,dy=ev.clientY-sy;if(!started){if(Math.abs(dx)+Math.abs(dy)<6)return;started=true;ghost=el.cloneNode(true);ghost.classList.add('drag');ghost.style.width=r.width+'px';document.body.appendChild(ghost);ph=document.createElement('div');ph.className='ph';ph.style.height=r.height+'px';el.replaceWith(ph)}
-  ghost.style.left=(r.left+dx)+'px';ghost.style.top=(r.top+dy)+'px';var t=document.elementFromPoint(ev.clientX,ev.clientY),ln=t&&t.closest('.lane');if(over&&over!==ln)over.classList.remove('over');over=ln;if(ln){ln.classList.add('over');if(ph.parentNode!==ln)ln.appendChild(ph)}}
+  var kb=$('#kb');if(ev.clientX>innerWidth-36)kb.scrollLeft+=14;else if(ev.clientX<36)kb.scrollLeft-=14;ghost.style.left=(r.left+dx)+'px';ghost.style.top=(r.top+dy)+'px';var t=document.elementFromPoint(ev.clientX,ev.clientY),ln=t&&t.closest('.lane');if(over&&over!==ln)over.classList.remove('over');over=ln;if(ln){ln.classList.add('over');if(ph.parentNode!==ln)ln.appendChild(ph)}}
  function up(){document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);if(!started)return;ghost.remove();if(over){over.classList.remove('over');var task=S.tasks.filter(function(t){return t.id===el.dataset.id})[0];if(task&&task.lane!==over.dataset.lane){task.lane=over.dataset.lane;save();toast('Moved to “'+LANES.filter(function(L){return L[0]===task.lane})[0][1]+'”'+(task.lane==='done'?' 🎉':''))}}renderKB()}
  document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up)})}
 $('#addTask').onclick=function(){var t=prompt('New task');if(t){addTask({t:t,lane:'todo',src:'me',due:'Today'});renderKB()}};
@@ -204,3 +204,5 @@ var q=new URLSearchParams(location.search);if(q.get('lead')){var L=LEADS.filter(
 var start=q.get('tab')||S.tab||'assistant';go(start);setTimeout(movePill,50);
 window.__brainReset=function(){localStorage.removeItem(KEY);location.reload()};
 })();
+/* Deep-link back: return to the exact DoorBoss page the rep came from (keeps map/house state) */
+(function(){var b=document.getElementById('backDB');try{var r=document.referrer;if(r&&new URL(r).origin===location.origin&&/\/doorboss\//.test(r)&&!/\/brain\//.test(r))b.href=r}catch(e){}})();
