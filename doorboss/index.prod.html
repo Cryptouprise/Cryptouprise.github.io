@@ -3872,9 +3872,10 @@ window.CW_DECKS = [
       '.ask-bar .mic{background:var(--accent-soft,#eef1f4);color:inherit;padding:10px 12px}.ask-bar .mic.on{background:#e53935;color:#fff}' +
       '.ask-chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.ask-chips::-webkit-scrollbar{display:none}.ask-chips button{flex:none;white-space:nowrap}@media (min-width:700px){.ask-chips{flex-wrap:wrap;overflow:visible}.ask-card{max-width:640px}}' +   /* v95: one swipeable row on phones so the chat keeps the screen */
       '.ask-house{width:100%;border:1px dashed var(--accent,#f05a1a);background:transparent;color:inherit;border-radius:12px;padding:10px;min-height:44px;font-weight:700;font-size:14px}';   /* v95 (12/15) integrate: min-height 44px = a real tap target like the rest of the door card */
+    function askCss() { if ($('askCss')) return; const st = document.createElement('style'); st.id = 'askCss'; st.textContent = CSS; document.head.appendChild(st); }   /* v95 (12/15) integrate: the door-card button is added before the panel is ever built, so its style must load on its own (it showed unstyled, 22px tall) */
     function build() {
       if ($('askPanel')) return;
-      const st = document.createElement('style'); st.id = 'askCss'; st.textContent = CSS; document.head.appendChild(st);
+      askCss();
       const p = document.createElement('div'); p.id = 'askPanel'; p.hidden = true; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Ask the DoorBoss AI');
       p.innerHTML = '<div class="ask-top"><b>✨ Ask DoorBoss AI</b><button type="button" id="askClose" aria-label="Close">×</button></div><div class="ask-lead" id="askLead" hidden><span>🏠</span><b id="askLeadName"></b><button type="button" id="askLeadX" aria-label="Stop asking about this house">×</button></div><div class="ask-log" id="askLog"></div>' +
         '<div class="ask-note" id="askNote">Answers come only from your own doors, callbacks and appointments. It only changes or sends something after you tap Approve.</div><div class="ask-chips" id="askChips"></div>' +
@@ -4014,7 +4015,7 @@ window.CW_DECKS = [
       try {
         const AA = (typeof A !== 'undefined') ? A : window.A; const sb = $('sheetBody'); if (!sb || !AA || !AA.sheetProp || sb.querySelector('.ask-house')) return;
         const p = AA.sheetProp; const st = sb.querySelector('.stack'); if (!st || !p.id) return;
-        const b = el('button', 'ask-house', '✨ Ask AI about this house'); b.type = 'button';
+        askCss(); const b = el('button', 'ask-house', '✨ Ask AI about this house'); b.type = 'button';
         b.onclick = e => { e.preventDefault(); e.stopPropagation(); build(); open({ id: p.id, label: [p.address, p.owner_name].filter(Boolean).join(' · ') }); };
         st.appendChild(b);
       } catch (e) {}
