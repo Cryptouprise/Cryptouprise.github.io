@@ -386,6 +386,7 @@ table.tbl td.n,table.tbl th.n{text-align:right}
         <div class="chips" id="filterChips"></div>
       </div>
       <div class="map-note" id="mapNote" hidden></div>
+      <div class="map-empty" id="mapEmpty" hidden role="status"><b>No houses here yet</b><span>Your manager loads the houses for your territory. Check back soon, or tap <b style="font-size:inherit">+</b> to add the house you are standing at.</span></div>   <!-- v95 (12/15): friendly empty map -->
       <div class="draw-bar" id="drawBar" hidden>
         <span class="t" id="drawText">Tap the map to add corners</span>
         <button id="drawUndo">Undo</button>
@@ -1198,7 +1199,7 @@ function showView(v){
   if (v!=='rep') A.lastView = v;
   A.view=v;
   ['map','follow','team','me','rep'].forEach(x => { $('#view-'+x).hidden = x!==v; });
-  $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.view===(v==='rep'?A.lastView:v)));
+  $$('.tab').forEach(t => { const on = t.dataset.view===(v==='rep'?A.lastView:v); t.classList.toggle('on', on); if (on) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); });   /* v95: screen readers hear the current tab */
   if (v==='map') setTimeout(()=>A.map && A.map.invalidateSize(), 60);
   if (v==='follow') renderFollow();
   if (v==='team') renderTeam();
@@ -1423,6 +1424,7 @@ function renderClusters(list){
     const m = L.marker([lat,lng], { icon }); m.on('click', () => A.map.setView([lat,lng], Math.min(17, z+2))); A.clusterLayer.addLayer(m); }
 }
 function renderPins(){
+  { const me=$('#mapEmpty'); if (me) me.hidden = !!(A.props && A.props.length); }   /* v95 (12/15): no houses at all = say so, not a blank map */
   const list = visibleProps(); const z = A.map.getZoom();
   if (A.map.getZoom() < clusterZoom() && list.length > 60){ for (const [id,m] of A.markers){ if (A.map.hasLayer(m)) A.map.removeLayer(m); } renderClusters(list); return; }
   if (A.clusterLayer) A.clusterLayer.clearLayers();
@@ -2674,7 +2676,7 @@ function showAuthWall(err){
 async function start(snap){
   const bootNote = document.createElement('div'); bootNote.id = 'bootNote';
   bootNote.style.cssText = 'position:fixed;inset:0;z-index:9000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#12202e;color:#fff;font:600 17px system-ui,sans-serif;text-align:center;padding:24px';
-  bootNote.innerHTML = '<div style="font-size:26px;font-weight:800">DoorBoss</div><div style="opacity:.8">Loading your houses…</div>'; document.body.appendChild(bootNote);
+  bootNote.innerHTML = '<div style="font-size:26px;font-weight:800">DoorBoss</div><div class="db-spin" aria-hidden="true"></div><div style="opacity:.8" role="status">Loading your houses…</div><div style="opacity:.55;font-size:13px;font-weight:500;max-width:280px">The first open on a phone can take a minute. After that it opens from the copy saved on this phone.</div>';   /* v95 (12/15): spinner + what to expect */ document.body.appendChild(bootNote);
   const openT0 = Date.now(); let prevAbandon = null, hiddenDuringLoad = false;   /* v22.23 (P2448): open timing */
   try { prevAbandon = JSON.parse(localStorage.getItem('doorboss.openabandon.v1') || 'null'); } catch(e){}
   const markAway = () => { if (document.visibilityState === 'visible') return; hiddenDuringLoad = true; try { localStorage.setItem('doorboss.openabandon.v1', JSON.stringify({ at: new Date().toISOString(), waited_ms: Date.now() - openT0 })); } catch(e){} };
@@ -2713,6 +2715,16 @@ async function start(snap){
 }
 if (window.claude && window.claude.hot && window.claude.hot.ready) window.claude.hot.ready(start); else start((window.claude && window.claude.hot && window.claude.hot.data) || {});
 </script>
+<script>/* v95 (12/15, Chief crew ux): the app frame (#app / main) is overflow:hidden but can still be scrolled by the browser (scrollIntoView,
+   focus, a tab tapped while the door card is sliding away). Then the top bar vanishes and the tab bar sits mid-screen with no way back.
+   Put it back to 0 - except while the rep is typing, when the phone may be lifting a field above the keyboard. */
+(function(){ try {
+  const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
+  const fix = el => { if (el && (el.scrollTop || el.scrollLeft)) { el.scrollTop = 0; el.scrollLeft = 0; } };
+  document.addEventListener('scroll', e => { const t = e.target; if (t && (t.id === 'app' || t.tagName === 'MAIN') && !typing()) fix(t); }, true);
+  document.addEventListener('focusout', () => setTimeout(() => { if (!typing()) { fix(document.getElementById('app')); fix(document.querySelector('#app > main')); } }, 150), true);
+  document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('.tab')) setTimeout(() => { fix(document.getElementById('app')); fix(document.querySelector('#app > main')); }, 0); }, true);
+} catch (e) {} })();</script>
 <script>document.addEventListener('gesturestart', function(e){ if (!(e.target && e.target.closest && e.target.closest('.leaflet-container'))) e.preventDefault(); }, { passive:false });</script>
 <style id="phone-app">
 /* Phone = app, not website (Charles 2026-10-15: "tiny little buttons, easy to click the wrong thing").
@@ -2767,6 +2779,77 @@ html.phone-zoom .topbar{gap:6px}
 html.phone-zoom .pill{padding:0 9px;gap:5px}   /* only float Save once an outcome is picked; a greyed-out floating button would cover the outcome buttons */
 .sheet:not(.show){transform:translateY(calc(100% + 80px));visibility:hidden;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s linear .25s}   /* closed card fully off-screen: its top edge was covering the bottom of the tab bar (Team / Me labels) */
 .sheet.show{visibility:visible;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s}
+
+/* ---------- v95 (12/15, Chase: "make the UI better, more intuitive") UX polish pass, Chief crew (ux) ----------
+   CSS-only where possible; no data/API behavior changes. Kept after the phone-app block so it wins. */
+/* sunlight: a slightly darker grey for secondary text in light mode (5.7:1 -> 7.4:1 on white) */
+:root:not([data-theme="dark"]){--muted:#4a5662}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){--muted:#9eacb8} }
+/* top bar: never spill off the right edge on a narrow phone (Offline · 3 held was cut off at 390 px, Synced at 360 px) */
+.topbar{min-width:0}
+.topbar .pill{flex:none;max-width:100%}
+#syncText,#trackText{overflow:hidden;text-overflow:ellipsis;max-width:42vw}
+@media (max-width:420px){ .brand span:last-child{display:none} .brand .dot{width:14px;height:14px} }
+@media (max-width:370px){ #toPortal{padding:0 9px} .topbar{gap:5px} .pill{padding:0 7px} }
+/* status you can read at a glance: amber = needs attention (GPS off / offline), red = error */
+.pill.off{background:color-mix(in srgb,var(--warn) 16%,var(--surface));border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.pill.err{background:color-mix(in srgb,var(--bad) 14%,var(--surface));border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
+/* filter chips: a soft fade at the right edge says "swipe for more" */
+.chips{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:24px}
+/* next-door card: the ✕ had a white-on-white border in light mode; on desktop the card no longer stretches across the whole map */
+.next-card .skip{border-color:var(--line);color:var(--muted)}
+@media (min-width:860px){ html:not(.phone-zoom) .next-card{right:auto;width:min(520px,calc(100% - 100px))} }
+/* the "Next appointment" bar sat on top of the filter chips (text hidden behind them): it now sits just under them */
+#repNextBar{top:calc(112px + env(safe-area-inset-top,0px))!important;z-index:905!important}
+@media (min-width:860px){ html:not(.phone-zoom) #repNextBar{top:104px!important;right:auto!important;width:min(560px,calc(100% - 480px))} }
+/* door card: outcome labels in full-strength text (they were grey-on-white, hard to read outdoors); picked = accent ring */
+.sbtn{color:var(--fg)}
+.sbtn.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-soft)}
+/* Save before an outcome is picked looked like a live orange button: now clearly "not yet" */
+#saveKnock:disabled{background:var(--surface-2);color:var(--muted);border:1px dashed var(--line);box-shadow:none;opacity:1}
+/* door card header: address gets the full width on every screen (desktop squeezed it into two lines beside the buttons) */
+#sheetBody > .stack > .row.between:first-child{flex-wrap:wrap;row-gap:8px}
+#sheetBody > .stack > .row.between:first-child > div:first-child{flex:1 1 220px}
+/* tap targets >= 44 px on phones (top-bar pills, coach suggestions, quick-time chips, back buttons, period chips) */
+@media (pointer: coarse), (max-width: 600px){
+  .topbar .pill{height:40px}
+  .coach .sugg button{min-height:40px;padding:0 12px;font-size:14px}
+  .back{height:42px;padding:0 14px 0 10px;font-size:14.5px}
+  .pbar button{min-height:42px}
+  .seg button{height:40px}
+  .eyebrow{font-size:12px}
+  .item{padding:14px 0}
+  .tbl td,.tbl th{padding:10px 8px}
+}
+/* friendlier empty states */
+.empty{border:1px dashed var(--line);border-radius:var(--radius);background:var(--surface)}
+.map-empty{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:890;width:min(340px,calc(100% - 40px));background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:18px;text-align:center;display:flex;flex-direction:column;gap:6px}
+.map-empty b{font-family:var(--font-display);font-size:21px}
+.map-empty span{color:var(--muted);font-size:14px;line-height:1.45}
+/* loading: a spinner so a slow first open never looks frozen */
+@keyframes dbSpin{to{transform:rotate(360deg)}}
+.db-spin{width:34px;height:34px;border-radius:50%;border:4px solid rgba(255,255,255,.18);border-top-color:#f05a1a;animation:dbSpin .9s linear infinite}
+@media (prefers-reduced-motion: reduce){ .db-spin{animation-duration:2.5s} }
+/* keyboard users can see where they are */
+.tab:focus-visible,.chip:focus-visible,.sbtn:focus-visible,.fab:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+/* the next-appointment bar belongs to the map: it no longer floats over Team / Me / Follow-ups (it covered the period bar) */
+body:has(#view-map[hidden]) #repNextBar{display:none!important}
+/* Team / Me performance cards: theme-aware greys and status colors (fixed light-mode greys were unreadable in dark mode) */
+body .pf-dim{color:var(--muted)}
+body .pf-ok{color:var(--s-signed)}
+body .pf-bad{color:var(--bad)}
+:root[data-theme="dark"] body .pf-ok{color:#3fd0b4}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) body .pf-ok{color:#3fd0b4} :root:not([data-theme="light"]) body .pf-msg{background:var(--accent-soft);color:var(--fg)} }
+:root[data-theme="dark"] body .pf-msg{background:var(--accent-soft);color:var(--fg)}
+/* next-door card: the address may use two lines instead of "15440 E Iliff…" */
+.next-card .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.2}
+/* desktop: the five tabs sit together in the middle instead of 290 px apart */
+@media (min-width:860px){ html:not(.phone-zoom) .tabbar{justify-content:center} html:not(.phone-zoom) .tab{flex:0 1 160px;font-size:12px} }
+/* file pickers (Team > Data) match the app's buttons instead of the browser default */
+input[type=file]{font-size:14px;color:var(--muted)}
+input[type=file]::file-selector-button{height:40px;padding:0 14px;margin-right:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--fg);font:600 14px var(--font-body);cursor:pointer}
+/* one card language: same radius and a whisper of shadow on cards and tiles */
+.card,.tile{box-shadow:0 1px 2px rgba(10,20,30,.05)}
 </style>
 <script>
 /* ===== DoorBoss CALL WORKSPACE: the WORDS (edit this file to change anything the coach says). Plain data, no logic. =====
@@ -3975,10 +4058,10 @@ window.CW_DECKS = [
     function profileCard() {
       /* the rep's own record: totals, streak, best day, badges earned vs locked, what is next. All computed by the service from real knocks; nothing hand-awarded. */
       const p = P.profile; if (!p) return '<div class="card stack" id="pfProfile"><h3 style="font-size:18px">Your record</h3><div class="pf-dim">Loading…</div></div>';
-      const s = p.profile || {}; const tile = (n, l) => '<div style="flex:1 1 70px;min-width:70px;text-align:center;padding:8px 4px;border-radius:10px;background:var(--line,#eef1f4)"><div class="pf-n" style="font-size:20px">' + esc(n) + '</div><div class="pf-dim" style="font-size:12px">' + esc(l) + '</div></div>';
+      const s = p.profile || {}; const tile = (n, l) => '<div style="flex:1 1 70px;min-width:70px;text-align:center;padding:10px 4px;border-radius:10px;background:var(--surface-2,#f6f8fa);border:1px solid var(--line,#dfe5ea)"><div class="pf-n" style="font-size:22px">' + esc(n) + '</div><div class="pf-dim" style="font-size:12px">' + esc(l) + '</div></div>';
       const ICON = { first_door: '🚪', doors_50: '🥉', doors_100: '💯', doors_500: '🥈', doors_1000: '🥇', big_day_60: '⚡', big_day_100: '🔥', first_appt: '📅', appts_10: '📆', first_signed: '✍️', streak_3: '🔗', streak_7: '🗓️', streak_14: '🏔️', week_250: '🚀', derby_win: '🏆' };
       return '<div class="card stack" id="pfProfile"><h3 style="font-size:18px">Your record <span class="pf-dim">· ' + esc(p.earned) + ' of ' + esc((p.badges || []).length) + ' badges</span></h3>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tile(s.doors || 0, 'doors') + tile(s.appts || 0, 'appointments') + tile(s.signed || 0, 'signed') + tile(s.streak || 0, 'day streak') + tile(s.best_day ? s.best_day.n : 0, 'best day') + '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tile(s.doors || 0, 'doors') + tile(s.appts || 0, 'appts') + tile(s.signed || 0, 'signed') + tile(s.streak || 0, 'day streak') + tile(s.best_day ? s.best_day.n : 0, 'best day') + '</div>' +
         '<div class="pf-badges" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + (p.badges || []).map(b => '<span class="pf-badge' + (b.earned ? ' on' : '') + '" title="' + esc(b.how) + '" style="border:1px solid var(--line,#dfe5ea);border-radius:14px;padding:5px 9px;font-size:13px;' + (b.earned ? 'background:#fff4ee;border-color:#f05a1a;font-weight:700' : 'opacity:.45') + '">' + (ICON[b.id] || '') + ' ' + esc(b.label) + '</span>').join('') + '</div>' +
         ((p.next || []).length ? '<div class="pf-dim" style="margin-top:6px">Next: ' + esc(p.next.join(' · ')) + '</div>' : '') +
         (s.best_week ? '<div class="pf-dim">Best week: ' + esc(s.best_week.n) + ' doors (week of ' + esc(s.best_week.week_of) + ')' + (s.derby_wins ? ' · ' + esc(s.derby_wins) + ' competition win' + (s.derby_wins > 1 ? 's' : '') : '') + '</div>' : '') + '</div>';
