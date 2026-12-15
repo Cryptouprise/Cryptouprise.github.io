@@ -3503,7 +3503,7 @@ window.CW_DECKS = [
     function resetWin(msg, keepFrame) { clearInterval(V.poll); V.poll = null; V.win = null; V.s = null; V.lastConsent = null; V.msg = msg || ''; if (!keepFrame) undock(); }
     function start(rejoinRoom, mode) {
       if (winOpen()) { try { if (V.frame) V.frame.scrollIntoView({ block: 'nearest' }); else V.win.focus(); } catch (e) {} return; }
-      V.rejoin = rejoinRoom || ''; V.lost = null; if (!rejoinRoom) { V.last = null; V.inperson = mode === 'inperson'; }
+      V.rejoin = rejoinRoom || ''; V.lost = null; if (!rejoinRoom) { V.last = null; V.inperson = mode === 'inperson'; V.present = mode === 'present'; V.textOffered = false; }
       if (!rejoinRoom) { try { const C0 = CW.api.state(); const p0 = CW.api.prop ? CW.api.prop() : null; V.cid = (C0 && C0.id) || ''; V.client = str(p0 && p0.owner_name, 60); actSave(null);
         if (V.inperson && C0 && !C0.live) { const sb = document.querySelector('[data-cw="start"]'); if (sb) sb.click(); } } catch (e) {} }   /* v56: in person = the call has started (the top shows Live, not "Start call") */   // the "still open" note is cleared once we (re)open a window
       callWake(true);
@@ -3520,6 +3520,28 @@ window.CW_DECKS = [
       }, 1500); paint();
     }
     function endCall(quiet) { actSave(null); V.lost = null; V.last = null; setTimeout(() => { V.recsFor = null; paint(); }, 150000); post({ type: 'end' }); try { if (V.win && !V.frame && !V.win.closed) setTimeout(() => { try { V.win && V.win.close(); } catch (e) {} }, 700); } catch (e) {} setTimeout(() => { undock(); paint(); }, 700); resetWin(quiet ? '' : 'Call ended.', true);   /* the panel gets 700 ms to act on 'end' (leave the room, delete it) before it is removed */ if (!quiet) paint(); }
+    /* v95 (12/15, Chase: "they basically send one text out and then they click it, and then all of a sudden you can see the person at the top and their screen is sharing"):
+       the ONE TEXT. The link must be the call service's own link (/j/ or /join, or the old Daily one); the rep sees the text and taps Open in Messages (nothing is sent for them);
+       the OK-to-text check is the same as the Text screen. No phone on file = the text is copied. */
+    function presentText(link) {
+      if (!link || !(link.indexOf(AI_ORIGIN + '/j/') === 0 || link.indexOf(AI_ORIGIN + '/join') === 0 || /^https:\/\/[a-z0-9-]+\.daily\.co\//.test(link))) return;
+      const p = CW.api.prop ? CW.api.prop() : null, rep = firstName((typeof A !== 'undefined' && A && A.me && A.me.name) || ''), who = p ? ownerFirst(p) : 'there';
+      const txt = 'Hi' + (who && who !== 'there' ? ' ' + who : '') + ', it\'s ' + (rep && rep !== 'there' ? rep + ' ' : '') + 'with Elite Solar Recovery. Tap this to join our video call. You will see me and your numbers right on your phone: ' + link;
+      const num = p && p.owner_phone ? String(p.owner_phone).replace(/[^\d+]/g, '') : '';
+      const body = document.createElement('div'); body.className = 'stack';
+      body.innerHTML = '<div class="muted" style="font-size:13px">To <b class="num">' + esc(num || 'no phone on file') + '</b> · ' + (num ? 'opens your phone\'s Messages app with this filled in' : 'copy it and send it from your phone') + '</div><textarea id="vcPresTxt" style="min-height:110px"></textarea>';
+      body.querySelector('#vcPresTxt').value = txt;
+      openModal({ title: 'Text the call link', body, actions: [{ label: 'Copy' , onClick: () => { const t = document.getElementById('vcPresTxt').value; try { navigator.clipboard.writeText(t).then(() => toast('Text copied'), () => toast('Could not copy: press and hold the text to copy it')); } catch (e) {} return true; } },
+        { label: num ? 'Open in Messages' : 'Close', primary: true, onClick: () => {
+          if (!num) return true; const t = document.getElementById('vcPresTxt').value; const go = () => { (window.top || window).location.href = 'sms:' + num + '?&body=' + encodeURIComponent(t); };
+          if ((A.knocks || []).some(k => k.property_id === p.id && k.text_ok) || textOkLocal(p.id)) { go(); return true; }
+          confirmBox('No OK to text on file', 'Only text if they told you it is OK. Tap the button only if they did.', () => { rememberTextOk(p.id); go(); }, 'They said OK'); return false;
+        } }] });
+      try {   /* the docked call panel sits on top of everything on a phone: this one dialog goes above it while it is open, then back */
+        const md = document.getElementById('modal'); md.style.position = 'fixed'; md.style.zIndex = '2147483001';
+        const mo = new MutationObserver(() => { if (md.hidden) { md.style.position = ''; md.style.zIndex = ''; mo.disconnect(); } }); mo.observe(md, { attributes: true, attributeFilter: ['hidden'] });
+      } catch (e) {}
+    }
     function apply(k, v) {   // an accepted suggestion goes into the case file (the manager tapped Use); < > are stripped so no markup ever reaches the notes / GHL
       if (!LABEL[k]) return; const C = CW.api.state(); if (!C) return; if (typeof v === 'string') v = v.replace(/[<>]/g, '').trim(); V.ai[k] = { value: v }; const map = { monthly_payment: 'actual', promised_monthly: 'promised', lender: 'lender' };
       if (map[k]) CW.api.setThey(map[k], String(v));
@@ -3565,13 +3587,15 @@ window.CW_DECKS = [
     window.addEventListener('message', e => {
       if (!V.win || e.source !== V.win || e.origin !== AI_ORIGIN) return; const m = e.data || {};
       try {
-        if (m.type === 'ready') { const C = CW.api.state(); V.lastConsent = C ? !!C.consent.rec : !!V.rejoinConsent; post({ type: 'init', name: str((typeof A !== "undefined" && A && A.me && A.me.name), 40) || 'Rep', consent: V.lastConsent, token: tok(), rejoin: V.rejoin || undefined, property_id: (C && C.id && !/^intake:/.test(C.id)) ? C.id : undefined, intake_id: (C && C.id && /^intake:/.test(C.id)) ? C.id.slice(7) : undefined, inperson: !!V.inperson }); }   // the manager's own sign-in unlocks the call window: nothing to type
+        if (m.type === 'ready') { const C = CW.api.state(); V.lastConsent = C ? !!C.consent.rec : !!V.rejoinConsent; post({ type: 'init', name: str((typeof A !== "undefined" && A && A.me && A.me.name), 40) || 'Rep', consent: V.lastConsent, token: tok(), rejoin: V.rejoin || undefined, property_id: (C && C.id && !/^intake:/.test(C.id)) ? C.id : undefined, intake_id: (C && C.id && /^intake:/.test(C.id)) ? C.id.slice(7) : undefined, inperson: !!V.inperson, present: !!V.present, client: V.client || undefined }); }   // the manager's own sign-in unlocks the call window: nothing to type
         else if (m.type === 'state' && /^db-[0-9a-f]{10}$/.test(String(m.room || '')) && !V.last) { V.last = { room: String(m.room), exp: +m.exp || 0 }; V.lost = null; actRemember(); }
         if (m.type === 'consent') {   // the Record button in the call window: tick DoorBoss's own "record" switch (same path as tapping it here)
           const C = CW.api.state(); V.lastConsent = !!m.rec; actRemember();
           if (C && !!C.consent.rec !== !!m.rec) { const b = document.querySelector('[data-cw="consent"][data-k="rec"]'); if (b) b.click(); else C.consent.rec = !!m.rec; }
         }
         else if (m.type === 'state') { V.s = { status: str(m.status, 12), msg: str(m.msg, 200), link: str(m.link, 400), remote: !!m.remote, txOn: !!m.txOn, aiMsg: str(m.aiMsg, 200), lines: (Array.isArray(m.lines) ? m.lines : []).slice(-8).map(l => ({ who: l && l.who === 'REP' ? 'REP' : 'HOMEOWNER', text: str(l && l.text, 600) })), sugs: (Array.isArray(m.sugs) ? m.sugs : []).filter(s => s && LABEL[s.k]).slice(0, 19).map(s => ({ k: s.k, v: typeof s.v === 'number' || typeof s.v === 'boolean' ? s.v : str(s.v, 120), e: str(s.e, 160) })) }; paint(); }
+        else if (m.type === 'textlink') { post({ type: 'textlink-ok' }); presentText(str(m.link, 400)); }   /* v95: the call window's "Text the link" */
+        if (m.type === 'state' && V.present && !V.textOffered && V.s && V.s.status === 'live' && V.s.link) { V.textOffered = true; presentText(V.s.link); }   /* v95: the room is ready: the prefilled text opens by itself */
         else if (m.type === 'apply') { apply(str(m.k, 30), typeof m.v === 'number' || typeof m.v === 'boolean' ? m.v : str(m.v, 120)); paint(); }
         else if (m.type === 'ended') { const last = V.last, closed = m.by === 'closed'; resetWin(closed && alive(last) ? '' : (m.by === 'gone' ? 'That call had already ended.' : 'Call ended.'), true); V.lost = closed && alive(last) ? last : null; if (!V.lost) { V.last = null; actSave(null); } else actRemember(); paint(); setTimeout(() => { undock(); paint(); }, closed ? 0 : 2500); }   /* the docked panel stays 2.5 s so its own message can be read */
       } catch (err) { console.warn('call window message', err); }
@@ -3593,7 +3617,7 @@ window.CW_DECKS = [
           '\u0001' + (s && s.sugs.length ?'<div class="cw-priv" style="margin-top:8px">The AI heard (tap Use to put it in the case file)</div>' + s.sugs.map(x => '<div class="vc-sug"><div><b>' + esc(LABEL[x.k]) + ':</b> ' + esc(MONEY.has(x.k) && typeof x.v === 'number' ? '$' + x.v.toLocaleString('en-US') : String(x.v)) + '<small>they said: "' + esc(x.e) + '"</small></div><div class="row" style="gap:4px"><button type="button" class="btn sm primary" data-vc="use" data-k="' + esc(x.k) + '">Use</button><button type="button" class="btn sm" data-vc="no" data-k="' + esc(x.k) + '">No</button></div></div>').join('') : '');
       }
       if (alive(V.lost)) return '<div class="vc-msg"><b>Your call is still open.</b> The homeowner may still be on.</div><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn primary" data-vc="rejoin">↩ Rejoin call</button><button type="button" class="btn sm danger" data-vc="endlost">End call for everyone</button><button type="button" class="btn sm" data-vc="start">Start a new call</button></div>';
-      return (V.msg ? '<div class="vc-msg">' + esc(V.msg) + '</div>' : '') + '<button type="button" class="btn primary" data-vc="start">📹 Start video call</button> <button type="button" class="btn" data-vc="inperson" title="You are with the homeowner: this device records both of you, with the live transcript, coach and AI notes">🎙 Live in-person record</button><div class="cw-priv" style="margin-top:6px"><b>Live in-person record</b>: you are at the door or the kitchen table; this phone records both of you (tell them it is being recorded), the live transcript, coach and AI notes run the same way, and the recording + transcript land on the intake of that client. </div><div class="cw-priv" style="margin-top:6px">Opens a call window with a private room. You send the homeowner the link. Nothing records until they say OK.</div>' + recsHtml();
+      return (V.msg ? '<div class="vc-msg">' + esc(V.msg) + '</div>' : '') + '<button type="button" class="btn primary" data-vc="present" title="Makes the room, fills in a text with their link, and opens your numbers slide: they tap the link and see you on top and the slides on their own phone">📲 Present (one text)</button> <button type="button" class="btn primary" data-vc="start">📹 Start video call</button> <button type="button" class="btn" data-vc="inperson" title="You are with the homeowner: this device records both of you, with the live transcript, coach and AI notes">🎙 Live in-person record</button><div class="cw-priv" style="margin-top:6px"><b>Live in-person record</b>: you are at the door or the kitchen table; this phone records both of you (tell them it is being recorded), the live transcript, coach and AI notes run the same way, and the recording + transcript land on the intake of that client. </div><div class="cw-priv" style="margin-top:6px">Opens a call window with a private room. You send the homeowner the link. Nothing records until they say OK.</div>' + recsHtml();
     }
     function endLost() { const r = V.lost; V.lost = null; V.last = null; actSave(null); V.msg = 'Call ended.'; paint();
       if (r && r.room) { try { fetch(AI_BASE + '/room/end', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok() }, body: JSON.stringify({ room_name: r.room }) }).catch(() => {}); } catch (x) {} } }
@@ -3636,9 +3660,10 @@ window.CW_DECKS = [
     function onCardClick(e) {
       const b = e.target.closest('[data-vc]'); if (!b) return; const a = b.dataset.vc;
       try {
-        if ((a === 'start' || a === 'inperson') && winOpen()) { confirmSwitch(); return; }   /* v56: one call or recording at a time: ask first */
+        if ((a === 'start' || a === 'inperson' || a === 'present') && winOpen()) { confirmSwitch(); return; }   /* v56: one call or recording at a time: ask first */
         if (a === 'start') start();
         else if (a === 'inperson') start('', 'inperson');
+        else if (a === 'present') start('', 'present');   // v95
         else if (a === 'play') playRec(b.dataset.rid);
         else if (a === 'rejoin') { if (alive(V.lost)) start(V.lost.room); else { V.lost = null; paint(); } }
         else if (a === 'endlost') endLost();   // the window is gone but the room is open: end it for everyone from here
@@ -4248,7 +4273,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v94';
+        const BUG_BUILD = 'v95';
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
