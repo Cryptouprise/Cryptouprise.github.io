@@ -2822,6 +2822,17 @@ html.phone-zoom .pill{padding:0 9px;gap:5px}   /* only float Save once an outcom
 @media (prefers-reduced-motion: reduce){ .db-spin{animation-duration:2.5s} }
 /* keyboard users can see where they are */
 .tab:focus-visible,.chip:focus-visible,.sbtn:focus-visible,.fab:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+/* the next-appointment bar belongs to the map: it no longer floats over Team / Me / Follow-ups (it covered the period bar) */
+body:has(#view-map[hidden]) #repNextBar{display:none!important}
+/* Team / Me performance cards: theme-aware greys and status colors (fixed light-mode greys were unreadable in dark mode) */
+body .pf-dim{color:var(--muted)}
+body .pf-ok{color:var(--s-signed)}
+body .pf-bad{color:var(--bad)}
+:root[data-theme="dark"] body .pf-ok{color:#3fd0b4}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) body .pf-ok{color:#3fd0b4} :root:not([data-theme="light"]) body .pf-msg{background:var(--accent-soft);color:var(--fg)} }
+:root[data-theme="dark"] body .pf-msg{background:var(--accent-soft);color:var(--fg)}
+/* next-door card: the address may use two lines instead of "15440 E Iliff…" */
+.next-card .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.2}
 /* one card language: same radius and a whisper of shadow on cards and tiles */
 .card,.tile{box-shadow:0 1px 2px rgba(10,20,30,.05)}
 </style>
@@ -3988,10 +3999,10 @@ window.CW_DECKS = [
     function profileCard() {
       /* the rep's own record: totals, streak, best day, badges earned vs locked, what is next. All computed by the service from real knocks; nothing hand-awarded. */
       const p = P.profile; if (!p) return '<div class="card stack" id="pfProfile"><h3 style="font-size:18px">Your record</h3><div class="pf-dim">Loading…</div></div>';
-      const s = p.profile || {}; const tile = (n, l) => '<div style="flex:1 1 70px;min-width:70px;text-align:center;padding:8px 4px;border-radius:10px;background:var(--line,#eef1f4)"><div class="pf-n" style="font-size:20px">' + esc(n) + '</div><div class="pf-dim" style="font-size:12px">' + esc(l) + '</div></div>';
+      const s = p.profile || {}; const tile = (n, l) => '<div style="flex:1 1 70px;min-width:70px;text-align:center;padding:10px 4px;border-radius:10px;background:var(--surface-2,#f6f8fa);border:1px solid var(--line,#dfe5ea)"><div class="pf-n" style="font-size:22px">' + esc(n) + '</div><div class="pf-dim" style="font-size:12px">' + esc(l) + '</div></div>';
       const ICON = { first_door: '🚪', doors_50: '🥉', doors_100: '💯', doors_500: '🥈', doors_1000: '🥇', big_day_60: '⚡', big_day_100: '🔥', first_appt: '📅', appts_10: '📆', first_signed: '✍️', streak_3: '🔗', streak_7: '🗓️', streak_14: '🏔️', week_250: '🚀', derby_win: '🏆' };
       return '<div class="card stack" id="pfProfile"><h3 style="font-size:18px">Your record <span class="pf-dim">· ' + esc(p.earned) + ' of ' + esc((p.badges || []).length) + ' badges</span></h3>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tile(s.doors || 0, 'doors') + tile(s.appts || 0, 'appointments') + tile(s.signed || 0, 'signed') + tile(s.streak || 0, 'day streak') + tile(s.best_day ? s.best_day.n : 0, 'best day') + '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tile(s.doors || 0, 'doors') + tile(s.appts || 0, 'appts') + tile(s.signed || 0, 'signed') + tile(s.streak || 0, 'day streak') + tile(s.best_day ? s.best_day.n : 0, 'best day') + '</div>' +
         '<div class="pf-badges" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + (p.badges || []).map(b => '<span class="pf-badge' + (b.earned ? ' on' : '') + '" title="' + esc(b.how) + '" style="border:1px solid var(--line,#dfe5ea);border-radius:14px;padding:5px 9px;font-size:13px;' + (b.earned ? 'background:#fff4ee;border-color:#f05a1a;font-weight:700' : 'opacity:.45') + '">' + (ICON[b.id] || '') + ' ' + esc(b.label) + '</span>').join('') + '</div>' +
         ((p.next || []).length ? '<div class="pf-dim" style="margin-top:6px">Next: ' + esc(p.next.join(' · ')) + '</div>' : '') +
         (s.best_week ? '<div class="pf-dim">Best week: ' + esc(s.best_week.n) + ' doors (week of ' + esc(s.best_week.week_of) + ')' + (s.derby_wins ? ' · ' + esc(s.derby_wins) + ' competition win' + (s.derby_wins > 1 ? 's' : '') : '') + '</div>' : '') + '</div>';
