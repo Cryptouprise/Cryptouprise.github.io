@@ -80,7 +80,8 @@ async function tappable(page, sel) {
 
 async function run(kind) {
   const browser = await chromium.launch();
-  const opts = kind === 'phone' ? Object.assign({}, devices['iPhone 13'], { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }) : { viewport: { width: 1440, height: 900 } };
+  const VP = { phone: { width: 390, height: 844 }, landscape: { width: 844, height: 390 }, small: { width: 320, height: 568 } };
+  const opts = VP[kind] ? Object.assign({}, devices['iPhone 13'], { viewport: VP[kind], isMobile: true, hasTouch: true }) : { viewport: { width: 1440, height: 900 } };
   const ctx = await browser.newContext(Object.assign(opts, { permissions: [] }));
   const log = []; await stub(ctx, log);
   await ctx.addInitScript(() => { try { if (!localStorage.getItem('doorboss.token')) localStorage.setItem('doorboss.token', 'test-token'); localStorage.setItem('doorboss.a2hs.v1', JSON.stringify({ dismissed: Date.now() })); } catch (e) {} });
@@ -116,6 +117,7 @@ async function run(kind) {
     check(tag + ': minimized pill visible, app controls free', (await tappable(page, '#vcDock [data-vd="restore"]')) === 'ok' && (await tappable(page, '[data-cw="discard"]')) === 'ok');
     await page.click('#vcDock [data-vd="restore"]'); await page.waitForTimeout(300);
   }
+  if (kind === 'landscape' || kind === 'small') { console.log('  log:', log.join(' | ')); await browser.close(); return; }
 
   // Back (browser / Android back gesture)
   const urlBefore = page.url();
@@ -141,6 +143,11 @@ async function run(kind) {
     const tabs = await page.$$('nav button, .tabbar button, [data-tab]'); if (tabs.length > 1) { await tabs[1].click().catch(() => {}); await page.waitForTimeout(500); }
     check(tag + ': switching tabs keeps the call', !!(await page.$('#vcFrame')));
     await shot('07-other-tab-during-call');
+    // the Ask AI panel (full screen) while the call is docked: its close button must not hide under the call
+    await page.evaluate(() => { const d = document.querySelector('#vcDock [data-vd="restore"]'); if (d && d.offsetParent) d.click(); });
+    const ask = page.getByRole('button', { name: /Ask AI/ }).first();
+    if (await ask.isVisible().catch(() => false)) { await ask.click(); await page.waitForTimeout(500); await shot('07b-ask-ai-during-call');
+      const ac = await tappable(page, '#askClose'); check(tag + ': Ask AI close button reachable during a call', ac === 'ok', ac); await page.click('#askClose').catch(() => {}); }
   }
 
   // reload: one-tap Rejoin at the top
@@ -174,6 +181,6 @@ async function run(kind) {
 }
 
 (async () => {
-  for (const k of (process.env.ONLY ? [process.env.ONLY] : ['phone', 'desktop'])) { console.log('== ' + k); try { await run(k); } catch (e) { console.log('FAIL ' + k + ' crashed: ' + e.message); results.push({ ok: false }); } }
+  for (const k of (process.env.ONLY ? [process.env.ONLY] : ['phone', 'desktop', 'landscape', 'small'])) { console.log('== ' + k); try { await run(k); } catch (e) { console.log('FAIL ' + k + ' crashed: ' + e.message); results.push({ ok: false }); } }
   const bad = results.filter(r => !r.ok).length; console.log(bad ? bad + ' check(s) failed' : 'all checks passed'); process.exit(bad && STRICT ? 1 : 0);
 })();
