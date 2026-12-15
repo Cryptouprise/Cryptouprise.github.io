@@ -3616,6 +3616,7 @@ window.CW_DECKS = [
     window.addEventListener('popstate', () => {
       try {
         if (V.ignorePop > 0) { V.ignorePop--; return; }
+        if ((!V.frame || !winOpen()) && onGuard()) { V.ignorePop = (V.ignorePop || 0) + 1; history.back(); return; }   /* v95 (12/15) review: the call ended while a house card sat on top of our entry, so the entry was left behind: step over it (Back did nothing once) */
         if (!V.frame || !winOpen() || onGuard()) return;   // on our entry = something above it (the house card) was closed: not ours to handle
         const m = document.getElementById('modal');
         if (m && !m.hidden && typeof closeModal === 'function') closeModal();
@@ -3959,7 +3960,7 @@ window.CW_DECKS = [
       const tok = token(); if (!tok) throw new Error('Sign out and sign back in to DoorBoss once, then try again');
       const r = await fetch(AI_BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
       let j = {}; try { j = await r.json(); } catch (e) {}
-      if (!r.ok) throw new Error(j.error || ('error ' + r.status));
+      if (!r.ok) { const er = new Error(j.error || ('error ' + r.status)); er.status = r.status; throw er; }
       return j;
     }
     const EDITABLE = { draft_and_send_text: [['message', 'Text']], draft_and_send_email: [['subject', 'Subject'], ['body', 'Email']], add_note: [['note', 'Note']], schedule_callback: [['when', 'When (YYYY-MM-DD HH:MM)'], ['note', 'Note']], schedule_appointment: [['when', 'When (YYYY-MM-DD HH:MM)'], ['note', 'Note']], move_stage: [['stage', 'Stage'], ['when', 'When (YYYY-MM-DD HH:MM, Call Back / Appointment only)'], ['note', 'Note']], update_lead_fields: [['owner_phone', 'Phone'], ['owner_email', 'Email']] };
@@ -3986,8 +3987,8 @@ window.CW_DECKS = [
         try {
           const j = await post('/ask/confirm', { token: a.token, payload: P });
           finish((j.dry_run ? '🧪 ' : '✅ ') + (j.done || 'Done.'), j.dry_run ? '' : '#18a058');
-          if (j.open_url) { const b = el('button', 'ok', 'Open in GoHighLevel to call'); b.type = 'button'; b.style.cssText = 'border:0;border-radius:12px;padding:11px;font-weight:800;background:#1e8cff;color:#fff'; b.onclick = () => { try { window.open(j.open_url, '_blank', 'noopener'); } catch (e) {} }; box.appendChild(b); }
-        } catch (e) { ok.disabled = ed.disabled = no.disabled = false; ok.textContent = 'Try again'; res.textContent = String((e && e.message) || 'That did not go through') + '.'; res.style.color = '#b3261e'; }
+          if (j.open_url && /^https:\/\//i.test(String(j.open_url))) {   /* v95 (12/15) review: only a normal https link is ever opened */ const b = el('button', 'ok', 'Open in GoHighLevel to call'); b.type = 'button'; b.style.cssText = 'border:0;border-radius:12px;padding:11px;font-weight:800;background:#1e8cff;color:#fff'; b.onclick = () => { try { window.open(j.open_url, '_blank', 'noopener'); } catch (e) {} }; box.appendChild(b); }
+        } catch (e) { const m = String((e && e.message) || 'That did not go through').replace(/\.$/, '') + '.'; if (e && (e.status === 403 || e.status === 409 || e.status === 410)) { finish(m, '#b3261e'); return; }   /* v95 (12/15) review: a used, expired or changed approval can never work again, so the card closes instead of offering Try again forever */ ok.disabled = ed.disabled = no.disabled = false; ok.textContent = 'Try again'; res.textContent = m; res.style.color = '#b3261e'; }
       };
       ed.onclick = () => {
         const args = argsOf(P); const form = el('div'); form.style.cssText = 'display:flex;flex-direction:column;gap:6px';
