@@ -16,6 +16,8 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
     await page.addInitScript(() => { window.__brainSim = true; window.__brainFast = true; });
     await page.goto(URL); await page.evaluate(() => localStorage.clear()); await page.reload();
     const n = tag === 'phone' ? 0 : 10, shot = async (i, name) => page.screenshot({ path: `${SHOTS}/${String(i + n).padStart(2, '0')}-${name}-${tag}.png` });
+    for (const t of await page.$$eval('[data-tab]', a => a.map(x => x.dataset.tab))) { await page.click(`[data-tab="${t}"]`); await page.waitForTimeout(350); const w = await page.evaluate(() => document.documentElement.scrollWidth); ok(w <= vp.width, `${tag} no horizontal overflow on ${t} (${w}px)`); }
+    await page.click('[data-tab="assistant"]'); await page.waitForTimeout(300);
     // Assistant: chip -> approve card -> approve -> dry-run
     await page.click('#sugg .chip[data-q^="send contract"]');
     await page.waitForSelector('[data-testid=approve-card] [data-a=ok]');
