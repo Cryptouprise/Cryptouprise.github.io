@@ -116,14 +116,14 @@ svg text{fill:var(--mute);font-size:11px}
 @keyframes fl{to{left:110%}}
 .pipe select{width:100%;margin-top:4px}
 .ptag{font-size:11px;color:var(--mute);font-weight:400}
-.toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,120px);background:#1b2547;border:1px solid var(--line);padding:12px 16px;border-radius:12px;z-index:90;transition:.35s cubic-bezier(.2,.8,.2,1);max-width:92vw}
-.toast.on{transform:translate(-50%,0)}
+.toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,120px);background:#1b2547;border:1px solid var(--line);padding:12px 16px;border-radius:12px;z-index:90;transition:.35s cubic-bezier(.2,.8,.2,1);max-width:92vw;opacity:0;visibility:hidden}
+.toast.on{transform:translate(-50%,0);opacity:1;visibility:visible}
 .mtab{display:none}
 @media (max-width:900px){
  .app{grid-template-columns:1fr}
  nav.side{position:sticky;top:0;height:auto;z-index:30;flex-direction:row;overflow-x:auto;padding:10px;gap:4px;align-items:center}
  nav.side .brand span:not(.logo),.side .foot,.side .proto{display:none}
- .links{margin:0}
+ .links{margin:0;flex-wrap:nowrap}.links a{white-space:nowrap;padding:6px 8px}
  .nv{white-space:nowrap;padding:8px 10px}
  .nv.on:before{display:none}
  main{padding:14px 12px 60px}
@@ -131,7 +131,7 @@ svg text{fill:var(--mute);font-size:11px}
  .kpis{grid-template-columns:repeat(2,1fr)}
  .tk{grid-template-columns:46px 1fr}
  .tk .st{grid-column:2}
- .route{grid-template-columns:1fr 24px 1fr}
+ .route{grid-template-columns:1fr;gap:0;margin:12px 0}.route .flow{width:2px;height:14px;margin-left:24px}.dispo select,.pipe select{width:100%}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.draw{stroke-dashoffset:0}}
 </style>
@@ -183,7 +183,7 @@ svg text{fill:var(--mute);font-size:11px}
   <!-- 2 Metrics -->
   <section class="view" id="v-metrics">
     <div class="filters">
-      <select id="mRange" aria-label="Date range"><option value="4">Last 4 weeks</option><option value="8" selected>Last 8 weeks</option><option value="12">Last 12 weeks</option></select>
+      <select id="mRange" aria-label="Date range"><option value="4">Last 4 weeks</option><option value="8">Last 8 weeks</option><option value="12" selected>Last 12 weeks</option></select>
       <select id="mRep" aria-label="Rep filter"><option value="">All reps</option></select>
       <select id="mGroup" aria-label="Group"><option value="">Assistant + holdout</option><option value="A">Assistant only</option><option value="H">Holdout only</option></select>
     </div>
@@ -251,7 +251,7 @@ opt($('#gCo'),COS);opt($('#fRep'),REPS.map(r=>r[0]));opt($('#fArea'),AREAS);opt(
 function toast(h){const t=$('#toast');t.innerHTML=h;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),2600)}
 // nav
 const TITLES={desk:['Tech / Support desk','Everything reps tell their assistant, triaged by the AI desk'],metrics:['Metrics / Lift','Is the assistant producing more appointments, follow-ups and closes? Measured against a holdout'],baby:['Follow-up babysitter','Live board — collected follow-ups that must actually happen'],routes:['Pipelines & routing','Unified disposition → right pipeline, per company']};
-function go(v){$$('.nv').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$$('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));$('#ttl').textContent=TITLES[v][0];$('#sbt').textContent=TITLES[v][1];if(v==='metrics')renderMetrics();if(location.hash!=='#'+v)history.replaceState(null,'','#'+v)}
+function go(v){$('#toast').classList.remove('on');$$('.nv').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$$('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));$('#ttl').textContent=TITLES[v][0];$('#sbt').textContent=TITLES[v][1];if(v==='metrics')renderMetrics();if(location.hash!=='#'+v)history.replaceState(null,'','#'+v)}
 $$('.nv').forEach(b=>b.onclick=()=>go(b.dataset.v));
 // ---- desk
 const stCls=s=>'s-'+s.split(' ')[0];
@@ -340,7 +340,7 @@ function svgLift(rs){
   const W=420,rowH=44,H=rows.length*rowH+20,X0=110,mx=60;
   let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Lift chart">`;
   rows.forEach(([l,a,h],i)=>{const y=10+i*rowH;s+=`<text x="0" y="${y+18}" style="fill:var(--tx)">${l}</text>`;
-    [[a,'var(--acc)',0],[h,'var(--acc2)',16]].forEach(([v,c,o])=>{if(v==null)return;const w=Math.max(2,Math.min(1,Math.abs(v)/mx)*(W-X0-60));s+=`<rect class="grow" style="transform-origin:left;animation-name:gx;animation-delay:${i*80}ms" x="${X0}" y="${y+o+4}" width="${w}" height="12" rx="6" fill="${c}"/><text x="${X0+w+6}" y="${y+o+14}" style="fill:${c};font-weight:700">${v>=0?'+':''}${v.toFixed(0)}%</text>`})});
+    [[a,'var(--acc)',0],[h,'var(--acc2)',16]].forEach(([v,c,o])=>{if(v==null)return;const w=Math.max(2,Math.min(1,Math.abs(v)/mx)*(W-X0-60));s+=`<rect class="grow" style="transform-origin:left;animation-name:gx;animation-delay:${i*80}ms" x="${X0}" y="${y+o+4}" width="${w}" height="12" rx="6" fill="${c}"/><text x="${X0+w+6}" y="${y+o+14}" style="fill:${c};font-weight:700">${Math.round(v)===0?'±0':(v>0?'+':'')+v.toFixed(0)}%</text>`})});
   return s+'</svg><style>@keyframes gx{from{transform:scaleX(0)}}</style><div class="legend"><span><i style="background:var(--acc)"></i>Assistant group</span><span><i style="background:var(--acc2)"></i>Holdout</span></div>';
 }
 function countUp(){$$('[data-to]').forEach(el=>{const to=+el.dataset.to,dec=+(el.dataset.dec||0),suf=el.dataset.suf||'';const t0=performance.now();const f=t=>{const p=Math.min(1,(t-t0)/900),e=1-Math.pow(1-p,3);el.textContent=(to*e).toFixed(dec)+suf;if(p<1)requestAnimationFrame(f)};requestAnimationFrame(f)})}
