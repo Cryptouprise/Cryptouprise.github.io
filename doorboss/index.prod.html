@@ -386,6 +386,7 @@ table.tbl td.n,table.tbl th.n{text-align:right}
         <div class="chips" id="filterChips"></div>
       </div>
       <div class="map-note" id="mapNote" hidden></div>
+      <div class="map-empty" id="mapEmpty" hidden role="status"><b>No houses here yet</b><span>Your manager loads the houses for your territory. Check back soon, or tap <b style="font-size:inherit">+</b> to add the house you are standing at.</span></div>   <!-- v95 (12/15): friendly empty map -->
       <div class="draw-bar" id="drawBar" hidden>
         <span class="t" id="drawText">Tap the map to add corners</span>
         <button id="drawUndo">Undo</button>
@@ -1198,7 +1199,7 @@ function showView(v){
   if (v!=='rep') A.lastView = v;
   A.view=v;
   ['map','follow','team','me','rep'].forEach(x => { $('#view-'+x).hidden = x!==v; });
-  $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.view===(v==='rep'?A.lastView:v)));
+  $$('.tab').forEach(t => { const on = t.dataset.view===(v==='rep'?A.lastView:v); t.classList.toggle('on', on); if (on) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); });   /* v95: screen readers hear the current tab */
   if (v==='map') setTimeout(()=>A.map && A.map.invalidateSize(), 60);
   if (v==='follow') renderFollow();
   if (v==='team') renderTeam();
@@ -1423,6 +1424,7 @@ function renderClusters(list){
     const m = L.marker([lat,lng], { icon }); m.on('click', () => A.map.setView([lat,lng], Math.min(17, z+2))); A.clusterLayer.addLayer(m); }
 }
 function renderPins(){
+  { const me=$('#mapEmpty'); if (me) me.hidden = !!(A.props && A.props.length); }   /* v95 (12/15): no houses at all = say so, not a blank map */
   const list = visibleProps(); const z = A.map.getZoom();
   if (A.map.getZoom() < clusterZoom() && list.length > 60){ for (const [id,m] of A.markers){ if (A.map.hasLayer(m)) A.map.removeLayer(m); } renderClusters(list); return; }
   if (A.clusterLayer) A.clusterLayer.clearLayers();
@@ -2674,7 +2676,7 @@ function showAuthWall(err){
 async function start(snap){
   const bootNote = document.createElement('div'); bootNote.id = 'bootNote';
   bootNote.style.cssText = 'position:fixed;inset:0;z-index:9000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#12202e;color:#fff;font:600 17px system-ui,sans-serif;text-align:center;padding:24px';
-  bootNote.innerHTML = '<div style="font-size:26px;font-weight:800">DoorBoss</div><div style="opacity:.8">Loading your houses…</div>'; document.body.appendChild(bootNote);
+  bootNote.innerHTML = '<div style="font-size:26px;font-weight:800">DoorBoss</div><div class="db-spin" aria-hidden="true"></div><div style="opacity:.8" role="status">Loading your houses…</div><div style="opacity:.55;font-size:13px;font-weight:500;max-width:280px">The first open on a phone can take a minute. After that it opens from the copy saved on this phone.</div>';   /* v95 (12/15): spinner + what to expect */ document.body.appendChild(bootNote);
   const openT0 = Date.now(); let prevAbandon = null, hiddenDuringLoad = false;   /* v22.23 (P2448): open timing */
   try { prevAbandon = JSON.parse(localStorage.getItem('doorboss.openabandon.v1') || 'null'); } catch(e){}
   const markAway = () => { if (document.visibilityState === 'visible') return; hiddenDuringLoad = true; try { localStorage.setItem('doorboss.openabandon.v1', JSON.stringify({ at: new Date().toISOString(), waited_ms: Date.now() - openT0 })); } catch(e){} };
@@ -2713,6 +2715,16 @@ async function start(snap){
 }
 if (window.claude && window.claude.hot && window.claude.hot.ready) window.claude.hot.ready(start); else start((window.claude && window.claude.hot && window.claude.hot.data) || {});
 </script>
+<script>/* v95 (12/15, Chief crew ux): the app frame (#app / main) is overflow:hidden but can still be scrolled by the browser (scrollIntoView,
+   focus, a tab tapped while the door card is sliding away). Then the top bar vanishes and the tab bar sits mid-screen with no way back.
+   Put it back to 0 - except while the rep is typing, when the phone may be lifting a field above the keyboard. */
+(function(){ try {
+  const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
+  const fix = el => { if (el && (el.scrollTop || el.scrollLeft)) { el.scrollTop = 0; el.scrollLeft = 0; } };
+  document.addEventListener('scroll', e => { const t = e.target; if (t && (t.id === 'app' || t.tagName === 'MAIN') && !typing()) fix(t); }, true);
+  document.addEventListener('focusout', () => setTimeout(() => { if (!typing()) { fix(document.getElementById('app')); fix(document.querySelector('#app > main')); } }, 150), true);
+  document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('.tab')) setTimeout(() => { fix(document.getElementById('app')); fix(document.querySelector('#app > main')); }, 0); }, true);
+} catch (e) {} })();</script>
 <script>document.addEventListener('gesturestart', function(e){ if (!(e.target && e.target.closest && e.target.closest('.leaflet-container'))) e.preventDefault(); }, { passive:false });</script>
 <style id="phone-app">
 /* Phone = app, not website (Charles 2026-10-15: "tiny little buttons, easy to click the wrong thing").
@@ -2767,6 +2779,77 @@ html.phone-zoom .topbar{gap:6px}
 html.phone-zoom .pill{padding:0 9px;gap:5px}   /* only float Save once an outcome is picked; a greyed-out floating button would cover the outcome buttons */
 .sheet:not(.show){transform:translateY(calc(100% + 80px));visibility:hidden;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s linear .25s}   /* closed card fully off-screen: its top edge was covering the bottom of the tab bar (Team / Me labels) */
 .sheet.show{visibility:visible;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s}
+
+/* ---------- v95 (12/15, Chase: "make the UI better, more intuitive") UX polish pass, Chief crew (ux) ----------
+   CSS-only where possible; no data/API behavior changes. Kept after the phone-app block so it wins. */
+/* sunlight: a slightly darker grey for secondary text in light mode (5.7:1 -> 7.4:1 on white) */
+:root:not([data-theme="dark"]){--muted:#4a5662}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){--muted:#9eacb8} }
+/* top bar: never spill off the right edge on a narrow phone (Offline · 3 held was cut off at 390 px, Synced at 360 px) */
+.topbar{min-width:0}
+.topbar .pill{flex:none;max-width:100%}
+#syncText,#trackText{overflow:hidden;text-overflow:ellipsis;max-width:42vw}
+@media (max-width:420px){ .brand span:last-child{display:none} .brand .dot{width:14px;height:14px} }
+@media (max-width:370px){ #toPortal{padding:0 9px} .topbar{gap:5px} .pill{padding:0 7px} }
+/* status you can read at a glance: amber = needs attention (GPS off / offline), red = error */
+.pill.off{background:color-mix(in srgb,var(--warn) 16%,var(--surface));border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.pill.err{background:color-mix(in srgb,var(--bad) 14%,var(--surface));border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
+/* filter chips: a soft fade at the right edge says "swipe for more" */
+.chips{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:24px}
+/* next-door card: the ✕ had a white-on-white border in light mode; on desktop the card no longer stretches across the whole map */
+.next-card .skip{border-color:var(--line);color:var(--muted)}
+@media (min-width:860px){ html:not(.phone-zoom) .next-card{right:auto;width:min(520px,calc(100% - 100px))} }
+/* the "Next appointment" bar sat on top of the filter chips (text hidden behind them): it now sits just under them */
+#repNextBar{top:calc(112px + env(safe-area-inset-top,0px))!important;z-index:905!important}
+@media (min-width:860px){ html:not(.phone-zoom) #repNextBar{top:104px!important;right:auto!important;width:min(560px,calc(100% - 480px))} }
+/* door card: outcome labels in full-strength text (they were grey-on-white, hard to read outdoors); picked = accent ring */
+.sbtn{color:var(--fg)}
+.sbtn.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-soft)}
+/* Save before an outcome is picked looked like a live orange button: now clearly "not yet" */
+#saveKnock:disabled{background:var(--surface-2);color:var(--muted);border:1px dashed var(--line);box-shadow:none;opacity:1}
+/* door card header: address gets the full width on every screen (desktop squeezed it into two lines beside the buttons) */
+#sheetBody > .stack > .row.between:first-child{flex-wrap:wrap;row-gap:8px}
+#sheetBody > .stack > .row.between:first-child > div:first-child{flex:1 1 220px}
+/* tap targets >= 44 px on phones (top-bar pills, coach suggestions, quick-time chips, back buttons, period chips) */
+@media (pointer: coarse), (max-width: 600px){
+  .topbar .pill{height:40px}
+  .coach .sugg button{min-height:40px;padding:0 12px;font-size:14px}
+  .back{height:42px;padding:0 14px 0 10px;font-size:14.5px}
+  .pbar button{min-height:42px}
+  .seg button{height:40px}
+  .eyebrow{font-size:12px}
+  .item{padding:14px 0}
+  .tbl td,.tbl th{padding:10px 8px}
+}
+/* friendlier empty states */
+.empty{border:1px dashed var(--line);border-radius:var(--radius);background:var(--surface)}
+.map-empty{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:890;width:min(340px,calc(100% - 40px));background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:18px;text-align:center;display:flex;flex-direction:column;gap:6px}
+.map-empty b{font-family:var(--font-display);font-size:21px}
+.map-empty span{color:var(--muted);font-size:14px;line-height:1.45}
+/* loading: a spinner so a slow first open never looks frozen */
+@keyframes dbSpin{to{transform:rotate(360deg)}}
+.db-spin{width:34px;height:34px;border-radius:50%;border:4px solid rgba(255,255,255,.18);border-top-color:#f05a1a;animation:dbSpin .9s linear infinite}
+@media (prefers-reduced-motion: reduce){ .db-spin{animation-duration:2.5s} }
+/* keyboard users can see where they are */
+.tab:focus-visible,.chip:focus-visible,.sbtn:focus-visible,.fab:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+/* the next-appointment bar belongs to the map: it no longer floats over Team / Me / Follow-ups (it covered the period bar) */
+body:has(#view-map[hidden]) #repNextBar{display:none!important}
+/* Team / Me performance cards: theme-aware greys and status colors (fixed light-mode greys were unreadable in dark mode) */
+body .pf-dim{color:var(--muted)}
+body .pf-ok{color:var(--s-signed)}
+body .pf-bad{color:var(--bad)}
+:root[data-theme="dark"] body .pf-ok{color:#3fd0b4}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) body .pf-ok{color:#3fd0b4} :root:not([data-theme="light"]) body .pf-msg{background:var(--accent-soft);color:var(--fg)} }
+:root[data-theme="dark"] body .pf-msg{background:var(--accent-soft);color:var(--fg)}
+/* next-door card: the address may use two lines instead of "15440 E Iliff…" */
+.next-card .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.2}
+/* desktop: the five tabs sit together in the middle instead of 290 px apart */
+@media (min-width:860px){ html:not(.phone-zoom) .tabbar{justify-content:center} html:not(.phone-zoom) .tab{flex:0 1 160px;font-size:12px} }
+/* file pickers (Team > Data) match the app's buttons instead of the browser default */
+input[type=file]{font-size:14px;color:var(--muted)}
+input[type=file]::file-selector-button{height:40px;padding:0 14px;margin-right:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--fg);font:600 14px var(--font-body);cursor:pointer}
+/* one card language: same radius and a whisper of shadow on cards and tiles */
+.card,.tile{box-shadow:0 1px 2px rgba(10,20,30,.05)}
 </style>
 <script>
 /* ===== DoorBoss CALL WORKSPACE: the WORDS (edit this file to change anything the coach says). Plain data, no logic. =====
@@ -3495,15 +3578,59 @@ window.CW_DECKS = [
     /* v58 (field audit A5): the screen stays awake while a call or in-person recording runs (before, only GPS tracking held it; a rep who said Not now to GPS could lose the recording when the screen locked) */
     async function callWake(on) { try { if (on) { if (!V.wake && navigator.wakeLock) { V.wake = await navigator.wakeLock.request('screen'); V.wake.addEventListener('release', () => { V.wake = null; }); } } else { if (V.wake) V.wake.release(); V.wake = null; } } catch (e) { V.wake = null; } }
     document.addEventListener('visibilitychange', () => { try { if (!document.hidden && winOpen()) callWake(true); } catch (e) {} });
-    function undock() { callWake(false); try { if (V.frame) V.frame.remove(); } catch (e) {} V.frame = null; try { document.documentElement.classList.remove('vc-docked'); } catch (e) {} }
-    function dock() {   /* the call panel: right column on a wide screen, top band on a phone; lives on <body> so a workspace re-render never reloads the call */
-      undock(); const fr = document.createElement('iframe'); fr.id = 'vcFrame'; fr.title = 'Call'; fr.setAttribute('allow', 'camera; microphone; autoplay; display-capture; speaker-selection');
-      fr.src = AI_BASE + '/call?o=' + encodeURIComponent(location.origin) + '&embed=1'; document.body.appendChild(fr); document.documentElement.classList.add('vc-docked'); V.frame = fr; return fr.contentWindow;
+    /* v95 (12/15, Chase: "whenever you actually go on a video, it takes over the left side of the screen, and you can't access the close button"):
+       the call panel is now a DOCK with its own always-visible bar (Minimize / Show call / End). The page itself (#app) is shrunk to the space the dock does
+       not use, so the dock never sits on top of DoorBoss's own buttons (Close, outcome bar, tabs). Phone: a band at the top (notch-safe); wide screen or a
+       phone on its side: a column on the right. Minimized = one slim bar at the top; the call (audio, recording, AI) keeps running inside it. The iframe is
+       never moved in the page (moving an iframe reloads it = drops the call); minimizing only resizes it. */
+    function undock() { callWake(false); guardOff(); try { const d = document.getElementById('vcDock'); if (d) d.remove(); else if (V.frame) V.frame.remove(); } catch (e) {} V.frame = null; V.min = false; try { document.documentElement.classList.remove('vc-docked', 'vc-min'); } catch (e) {} relayout(); }
+    function dock() {   /* lives on <body> so a workspace re-render never reloads the call */
+      undock(); injectCss(); const d = document.createElement('div'); d.id = 'vcDock'; d.setAttribute('role', 'region'); d.setAttribute('aria-label', 'Video call');
+      d.innerHTML = '<div class="vd-bar"><span class="vd-t" id="vdTitle"></span><button type="button" data-vd="min" aria-label="Minimize the call (it keeps running)">▾ Minimize</button><button type="button" data-vd="restore" aria-label="Show the call">▴ Show call</button><button type="button" class="vd-end" data-vd="end">End</button></div>';
+      const fr = document.createElement('iframe'); fr.id = 'vcFrame'; fr.title = 'Call'; fr.setAttribute('allow', 'camera; microphone; autoplay; display-capture; speaker-selection');
+      fr.src = AI_BASE + '/call?o=' + encodeURIComponent(location.origin) + '&embed=1'; d.appendChild(fr); d.addEventListener('click', onDockClick); document.body.appendChild(d);
+      document.documentElement.classList.add('vc-docked'); V.frame = fr; V.min = false; dockBar(); relayout(); setTimeout(guardOn, 0); return fr.contentWindow;
     }
+    function relayout() { setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60); }   // the map re-measures itself after #app changes size
+    function setMin(on) { if (!V.frame) return; V.min = !!on; document.documentElement.classList.toggle('vc-min', V.min); dockBar(); relayout(); }
+    function showCall() { if (V.frame) setMin(false); else { try { V.win && V.win.focus(); } catch (e) {} } }
+    function dockBar() {
+      const t = document.getElementById('vdTitle'); if (!t) return; const s = V.s;
+      const st = !s ? 'connecting…' : V.inperson ? (s.status === 'live' ? 'recording' : 'getting ready…') : s.status === 'live' ? (s.remote ? 'homeowner on' : 'waiting for homeowner') : s.status === 'fatal' ? 'could not start' : 'starting…';
+      const txt = (V.inperson ? '● In-person' : '📹 Call') + (V.client ? ' · ' + V.client : '') + ' · ' + st;
+      if (t.textContent !== txt) t.textContent = txt;
+    }
+    function askEnd() {   /* the dock's End: one confirm (a stray tap never hangs up on the homeowner); the call runs until they say yes */
+      const title = V.inperson ? 'End the in-person recording?' : 'End the video call?';
+      const msg = V.inperson ? 'The recording stops and is saved to this client.' : 'This hangs up for you and the homeowner.';
+      const go = () => { endCall(false); };
+      if (typeof confirmBox === 'function') confirmBox(title, msg, go, V.inperson ? 'End recording' : 'End call'); else if (window.confirm(msg)) go();
+    }
+    function onDockClick(e) { const b = e.target.closest('[data-vd]'); if (!b) return; const a = b.dataset.vd; try { if (a === 'min') setMin(true); else if (a === 'restore') setMin(false); else if (a === 'end') askEnd(); } catch (err) { console.warn('call dock', err); } }
+    /* v95 (12/15, Chase: "If you hit back on anything, it takes you out of everything, and then you have to ... click rejoin call"): while a call runs, one
+       history entry of ours sits on top, so Back never leaves DoorBoss. Back now: closes a pop-up, then minimizes the call, then closes the client screen;
+       the call keeps running every time. Only End (with its confirm) hangs up. The house card's own entry ({db:'sheet'}) stacks on top of ours and still works. */
+    const onGuard = () => { try { return !!(history.state && history.state.vc); } catch (e) { return false; } };
+    function guardOn() { try { if (!V.frame || !winOpen() || onGuard() || (typeof A !== 'undefined' && A && A._sheetHist)) return; history.pushState({ vc: 1 }, ''); } catch (e) {} }
+    function guardOff() { try { if (onGuard()) { V.ignorePop = (V.ignorePop || 0) + 1; history.back(); } } catch (e) {} }
+    window.addEventListener('popstate', () => {
+      try {
+        if (V.ignorePop > 0) { V.ignorePop--; return; }
+        if ((!V.frame || !winOpen()) && onGuard()) { V.ignorePop = (V.ignorePop || 0) + 1; history.back(); return; }   /* v95 (12/15) review: the call ended while a house card sat on top of our entry, so the entry was left behind: step over it (Back did nothing once) */
+        if (!V.frame || !winOpen() || onGuard()) return;   // on our entry = something above it (the house card) was closed: not ours to handle
+        const m = document.getElementById('modal');
+        if (m && !m.hidden && typeof closeModal === 'function') closeModal();
+        else if (document.getElementById('cwShow') || document.getElementById('pzOverlay')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        else if (!V.min) setMin(true);
+        else if (CW.api.state()) CW.close();
+        else { try { toast('Your call is still on. Tap End at the top to hang up.'); } catch (e) {} }
+        history.pushState({ vc: 1 }, '');
+      } catch (e) { console.warn('call back', e); }
+    });
     function resetWin(msg, keepFrame) { clearInterval(V.poll); V.poll = null; V.win = null; V.s = null; V.lastConsent = null; V.msg = msg || ''; if (!keepFrame) undock(); }
     function start(rejoinRoom, mode) {
-      if (winOpen()) { try { if (V.frame) V.frame.scrollIntoView({ block: 'nearest' }); else V.win.focus(); } catch (e) {} return; }
-      V.rejoin = rejoinRoom || ''; V.lost = null; if (!rejoinRoom) { V.last = null; V.inperson = mode === 'inperson'; }
+      if (winOpen()) { showCall(); return; }
+      V.rejoin = rejoinRoom || ''; V.lost = null; if (!rejoinRoom) { V.last = null; V.inperson = mode === 'inperson'; V.present = mode === 'present'; V.textOffered = false; }
       if (!rejoinRoom) { try { const C0 = CW.api.state(); const p0 = CW.api.prop ? CW.api.prop() : null; V.cid = (C0 && C0.id) || ''; V.client = str(p0 && p0.owner_name, 60); actSave(null);
         if (V.inperson && C0 && !C0.live) { const sb = document.querySelector('[data-cw="start"]'); if (sb) sb.click(); } } catch (e) {} }   /* v56: in person = the call has started (the top shows Live, not "Start call") */   // the "still open" note is cleared once we (re)open a window
       callWake(true);
@@ -3517,9 +3644,32 @@ window.CW_DECKS = [
           const pw = CW.present && CW.present.state && CW.present.state.win; const open = !!(pw && !pw.closed);
           if (open !== !!V.slidesOpen) { V.slidesOpen = open; post({ type: 'slides', open }); paint(); }
         } catch (e) {}
+        guardOn();   /* v95: re-arm Back protection (e.g. after the house card used the top entry) */
       }, 1500); paint();
     }
     function endCall(quiet) { actSave(null); V.lost = null; V.last = null; setTimeout(() => { V.recsFor = null; paint(); }, 150000); post({ type: 'end' }); try { if (V.win && !V.frame && !V.win.closed) setTimeout(() => { try { V.win && V.win.close(); } catch (e) {} }, 700); } catch (e) {} setTimeout(() => { undock(); paint(); }, 700); resetWin(quiet ? '' : 'Call ended.', true);   /* the panel gets 700 ms to act on 'end' (leave the room, delete it) before it is removed */ if (!quiet) paint(); }
+    /* v95 (12/15, Chase: "they basically send one text out and then they click it, and then all of a sudden you can see the person at the top and their screen is sharing"):
+       the ONE TEXT. The link must be the call service's own link (/j/ or /join, or the old Daily one); the rep sees the text and taps Open in Messages (nothing is sent for them);
+       the OK-to-text check is the same as the Text screen. No phone on file = the text is copied. */
+    function presentText(link) {
+      if (!link || !(link.indexOf(AI_ORIGIN + '/j/') === 0 || link.indexOf(AI_ORIGIN + '/join') === 0 || /^https:\/\/[a-z0-9-]+\.daily\.co\//.test(link))) return;
+      const p = CW.api.prop ? CW.api.prop() : null, rep = firstName((typeof A !== 'undefined' && A && A.me && A.me.name) || ''), who = p ? ownerFirst(p) : 'there';
+      const txt = 'Hi' + (who && who !== 'there' ? ' ' + who : '') + ', it\'s ' + (rep && rep !== 'there' ? rep + ' ' : '') + 'with Elite Solar Recovery. Tap this to join our video call. You will see me and your numbers right on your phone: ' + link;
+      const num = p && p.owner_phone ? String(p.owner_phone).replace(/[^\d+]/g, '') : '';
+      const body = document.createElement('div'); body.className = 'stack';
+      body.innerHTML = '<div class="muted" style="font-size:13px">To <b class="num">' + esc(num || 'no phone on file') + '</b> · ' + (num ? 'opens your phone\'s Messages app with this filled in' : 'copy it and send it from your phone') + '</div><textarea id="vcPresTxt" style="min-height:110px"></textarea>';
+      body.querySelector('#vcPresTxt').value = txt;
+      openModal({ title: 'Text the call link', body, actions: [{ label: 'Copy' , onClick: () => { const t = document.getElementById('vcPresTxt').value; try { navigator.clipboard.writeText(t).then(() => toast('Text copied'), () => toast('Could not copy: press and hold the text to copy it')); } catch (e) {} return true; } },
+        { label: num ? 'Open in Messages' : 'Close', primary: true, onClick: () => {
+          if (!num) return true; const t = document.getElementById('vcPresTxt').value; const go = () => { (window.top || window).location.href = 'sms:' + num + '?&body=' + encodeURIComponent(t); };
+          if ((A.knocks || []).some(k => k.property_id === p.id && k.text_ok) || textOkLocal(p.id)) { go(); return true; }
+          confirmBox('No OK to text on file', 'Only text if they told you it is OK. Tap the button only if they did.', () => { rememberTextOk(p.id); go(); }, 'They said OK'); return false;
+        } }] });
+      try {   /* the docked call panel sits on top of everything on a phone: this one dialog goes above it while it is open, then back */
+        const md = document.getElementById('modal'); md.style.position = 'fixed'; md.style.zIndex = '2147483001';
+        const mo = new MutationObserver(() => { if (md.hidden) { md.style.position = ''; md.style.zIndex = ''; mo.disconnect(); } }); mo.observe(md, { attributes: true, attributeFilter: ['hidden'] });
+      } catch (e) {}
+    }
     function apply(k, v) {   // an accepted suggestion goes into the case file (the manager tapped Use); < > are stripped so no markup ever reaches the notes / GHL
       if (!LABEL[k]) return; const C = CW.api.state(); if (!C) return; if (typeof v === 'string') v = v.replace(/[<>]/g, '').trim(); V.ai[k] = { value: v }; const map = { monthly_payment: 'actual', promised_monthly: 'promised', lender: 'lender' };
       if (map[k]) CW.api.setThey(map[k], String(v));
@@ -3565,19 +3715,21 @@ window.CW_DECKS = [
     window.addEventListener('message', e => {
       if (!V.win || e.source !== V.win || e.origin !== AI_ORIGIN) return; const m = e.data || {};
       try {
-        if (m.type === 'ready') { const C = CW.api.state(); V.lastConsent = C ? !!C.consent.rec : !!V.rejoinConsent; post({ type: 'init', name: str((typeof A !== "undefined" && A && A.me && A.me.name), 40) || 'Rep', consent: V.lastConsent, token: tok(), rejoin: V.rejoin || undefined, property_id: (C && C.id && !/^intake:/.test(C.id)) ? C.id : undefined, intake_id: (C && C.id && /^intake:/.test(C.id)) ? C.id.slice(7) : undefined, inperson: !!V.inperson }); }   // the manager's own sign-in unlocks the call window: nothing to type
+        if (m.type === 'ready') { const C = CW.api.state(); V.lastConsent = C ? !!C.consent.rec : !!V.rejoinConsent; post({ type: 'init', name: str((typeof A !== "undefined" && A && A.me && A.me.name), 40) || 'Rep', consent: V.lastConsent, token: tok(), rejoin: V.rejoin || undefined, property_id: (C && C.id && !/^intake:/.test(C.id)) ? C.id : undefined, intake_id: (C && C.id && /^intake:/.test(C.id)) ? C.id.slice(7) : undefined, inperson: !!V.inperson, present: !!V.present, client: V.client || undefined }); }   // the manager's own sign-in unlocks the call window: nothing to type
         else if (m.type === 'state' && /^db-[0-9a-f]{10}$/.test(String(m.room || '')) && !V.last) { V.last = { room: String(m.room), exp: +m.exp || 0 }; V.lost = null; actRemember(); }
         if (m.type === 'consent') {   // the Record button in the call window: tick DoorBoss's own "record" switch (same path as tapping it here)
           const C = CW.api.state(); V.lastConsent = !!m.rec; actRemember();
           if (C && !!C.consent.rec !== !!m.rec) { const b = document.querySelector('[data-cw="consent"][data-k="rec"]'); if (b) b.click(); else C.consent.rec = !!m.rec; }
         }
         else if (m.type === 'state') { V.s = { status: str(m.status, 12), msg: str(m.msg, 200), link: str(m.link, 400), remote: !!m.remote, txOn: !!m.txOn, aiMsg: str(m.aiMsg, 200), lines: (Array.isArray(m.lines) ? m.lines : []).slice(-8).map(l => ({ who: l && l.who === 'REP' ? 'REP' : 'HOMEOWNER', text: str(l && l.text, 600) })), sugs: (Array.isArray(m.sugs) ? m.sugs : []).filter(s => s && LABEL[s.k]).slice(0, 19).map(s => ({ k: s.k, v: typeof s.v === 'number' || typeof s.v === 'boolean' ? s.v : str(s.v, 120), e: str(s.e, 160) })) }; paint(); }
+        else if (m.type === 'textlink') { post({ type: 'textlink-ok' }); presentText(str(m.link, 400)); }   /* v95: the call window's "Text the link" */
+        if (m.type === 'state' && V.present && !V.textOffered && V.s && V.s.status === 'live' && V.s.link) { V.textOffered = true; presentText(V.s.link); }   /* v95: the room is ready: the prefilled text opens by itself */
         else if (m.type === 'apply') { apply(str(m.k, 30), typeof m.v === 'number' || typeof m.v === 'boolean' ? m.v : str(m.v, 120)); paint(); }
         else if (m.type === 'ended') { const last = V.last, closed = m.by === 'closed'; resetWin(closed && alive(last) ? '' : (m.by === 'gone' ? 'That call had already ended.' : 'Call ended.'), true); V.lost = closed && alive(last) ? last : null; if (!V.lost) { V.last = null; actSave(null); } else actRemember(); paint(); setTimeout(() => { undock(); paint(); }, closed ? 0 : 2500); }   /* the docked panel stays 2.5 s so its own message can be read */
       } catch (err) { console.warn('call window message', err); }
     });
 
-    const CSS = '.vc-tx{max-height:150px;overflow:auto;background:#f4f6f8;border-radius:8px;padding:8px;font-size:13px;margin-top:6px}.vc-tx div{margin:2px 0}.vc-tx b{color:#46525e}.vc-sug{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px;border:1px solid #dfe5ea;border-radius:10px;margin-top:6px}.vc-sug small{display:block;color:#5a6773}.vc-sug .btn{min-height:44px}.vc-msg{margin:6px 0;padding:8px;border-radius:8px;background:#fff4ee;color:#8a3c0f;font-size:13px}.vc-ok{color:#0b7a68;font-weight:700;font-size:13px}#vcFrame{position:fixed;z-index:2147483000;border:0;background:#0b141d;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 8px 30px rgba(0,0,0,.35)}@media (min-width:1000px){#vcFrame{top:0;right:0;width:440px;height:100vh;height:100dvh}html.vc-docked #cwRoot{padding-right:448px}}@media (max-width:999px){#vcFrame{top:0;left:0;width:100%;height:46vh;height:46dvh}html.vc-docked #cwRoot{padding-top:46vh;padding-top:46dvh}html.vc-docked .cw-top{top:46vh;top:46dvh}}#vcBanner{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483001;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100% - 24px);background:#12202e;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:14px}#vcBanner .btn{min-height:40px}';
+    const CSS = '.vc-tx{max-height:150px;overflow:auto;background:#f4f6f8;border-radius:8px;padding:8px;font-size:13px;margin-top:6px}.vc-tx div{margin:2px 0}.vc-tx b{color:#46525e}.vc-sug{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px;border:1px solid #dfe5ea;border-radius:10px;margin-top:6px}.vc-sug small{display:block;color:#5a6773}.vc-sug .btn{min-height:44px}.vc-msg{margin:6px 0;padding:8px;border-radius:8px;background:#fff4ee;color:#8a3c0f;font-size:13px}.vc-ok{color:#0b7a68;font-weight:700;font-size:13px}#vcDock{position:fixed;z-index:2147483000;top:0;left:0;right:0;box-sizing:border-box;display:flex;flex-direction:column;background:#0b141d;color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 6px 24px rgba(0,0,0,.35);padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);height:var(--vcH)}.vd-bar{flex:none;display:flex;align-items:center;gap:6px;height:48px;padding:0 8px;box-sizing:border-box;font-family:var(--font-body,system-ui)}.vd-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;font-size:14px}.vd-bar button{flex:none;min-height:40px;min-width:44px;padding:0 12px;border:0;border-radius:10px;background:#24384c;color:#fff;font:700 14px var(--font-body,system-ui);cursor:pointer}.vd-bar .vd-end{background:#d0342c}#vcDock [data-vd=restore],html.vc-min #vcDock [data-vd=min]{display:none}html.vc-min #vcDock [data-vd=restore]{display:inline-block}#vcFrame{flex:1 1 auto;min-height:0;width:100%;border:0;background:#0b141d;display:block}html.vc-min #vcFrame{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;flex:none}html.vc-docked{--vcH:calc(50vh + env(safe-area-inset-top,0px));--vcH:calc(50dvh + env(safe-area-inset-top,0px));padding-top:0!important}html.vc-docked.vc-min{--vcH:calc(48px + env(safe-area-inset-top,0px))}html.vc-docked #app{margin-top:var(--vcH);height:calc(100% - var(--vcH))}html.vc-docked #askPanel{top:var(--vcH);padding-top:0}html.vc-docked #repNextBar{top:calc(var(--vcH) + 58px)!important}@media (min-width:1000px),(orientation:landscape) and (max-height:560px){html.vc-docked:not(.vc-min){--vcW:440px;padding-top:env(safe-area-inset-top,0px)!important}html.vc-docked:not(.vc-min) #vcDock{left:auto;width:var(--vcW);height:100%;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) 0}html.vc-docked:not(.vc-min) #app{margin-top:0;height:100%;width:calc(100% - var(--vcW))}html.vc-docked:not(.vc-min) #askPanel{top:0;right:var(--vcW);padding-top:env(safe-area-inset-top,0px)}html.vc-docked:not(.vc-min) #repNextBar{top:58px!important}html.vc-docked:not(.vc-min) #repNextBar,html.vc-docked:not(.vc-min) #routePick,html.vc-docked:not(.vc-min) #guideBar{right:calc(var(--vcW) + 8px)!important}html.vc-docked:not(.vc-min) #selBar{left:calc((100% - var(--vcW)) / 2)!important}}@media (orientation:landscape) and (max-height:560px) and (max-width:999px){html.vc-docked:not(.vc-min){--vcW:46vw}}#vcBanner{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));z-index:2147483001;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100% - 24px);background:#12202e;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:14px}#vcBanner .btn{min-height:40px}';
     function body() {
       const C = CW.api.state(), consent = !!(C && C.consent.rec), s = V.s;
       if (winOpen()) {
@@ -3593,7 +3745,7 @@ window.CW_DECKS = [
           '\u0001' + (s && s.sugs.length ?'<div class="cw-priv" style="margin-top:8px">The AI heard (tap Use to put it in the case file)</div>' + s.sugs.map(x => '<div class="vc-sug"><div><b>' + esc(LABEL[x.k]) + ':</b> ' + esc(MONEY.has(x.k) && typeof x.v === 'number' ? '$' + x.v.toLocaleString('en-US') : String(x.v)) + '<small>they said: "' + esc(x.e) + '"</small></div><div class="row" style="gap:4px"><button type="button" class="btn sm primary" data-vc="use" data-k="' + esc(x.k) + '">Use</button><button type="button" class="btn sm" data-vc="no" data-k="' + esc(x.k) + '">No</button></div></div>').join('') : '');
       }
       if (alive(V.lost)) return '<div class="vc-msg"><b>Your call is still open.</b> The homeowner may still be on.</div><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn primary" data-vc="rejoin">↩ Rejoin call</button><button type="button" class="btn sm danger" data-vc="endlost">End call for everyone</button><button type="button" class="btn sm" data-vc="start">Start a new call</button></div>';
-      return (V.msg ? '<div class="vc-msg">' + esc(V.msg) + '</div>' : '') + '<button type="button" class="btn primary" data-vc="start">📹 Start video call</button> <button type="button" class="btn" data-vc="inperson" title="You are with the homeowner: this device records both of you, with the live transcript, coach and AI notes">🎙 Live in-person record</button><div class="cw-priv" style="margin-top:6px"><b>Live in-person record</b>: you are at the door or the kitchen table; this phone records both of you (tell them it is being recorded), the live transcript, coach and AI notes run the same way, and the recording + transcript land on the intake of that client. </div><div class="cw-priv" style="margin-top:6px">Opens a call window with a private room. You send the homeowner the link. Nothing records until they say OK.</div>' + recsHtml();
+      return (V.msg ? '<div class="vc-msg">' + esc(V.msg) + '</div>' : '') + '<button type="button" class="btn primary" data-vc="present" title="Makes the room, fills in a text with their link, and opens your numbers slide: they tap the link and see you on top and the slides on their own phone">📲 Present (one text)</button> <button type="button" class="btn primary" data-vc="start">📹 Start video call</button> <button type="button" class="btn" data-vc="inperson" title="You are with the homeowner: this device records both of you, with the live transcript, coach and AI notes">🎙 Live in-person record</button><div class="cw-priv" style="margin-top:6px"><b>Live in-person record</b>: you are at the door or the kitchen table; this phone records both of you (tell them it is being recorded), the live transcript, coach and AI notes run the same way, and the recording + transcript land on the intake of that client. </div><div class="cw-priv" style="margin-top:6px">Opens a call window with a private room. You send the homeowner the link. Nothing records until they say OK.</div>' + recsHtml();
     }
     function endLost() { const r = V.lost; V.lost = null; V.last = null; actSave(null); V.msg = 'Call ended.'; paint();
       if (r && r.room) { try { fetch(AI_BASE + '/room/end', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok() }, body: JSON.stringify({ room_name: r.room }) }).catch(() => {}); } catch (x) {} } }
@@ -3607,7 +3759,7 @@ window.CW_DECKS = [
     /* v56: the bar that follows the rep around DoorBoss while a call is open (client screen closed) or still open after Back / a reload */
     function banner() {
       let el = document.getElementById('vcBanner'); const wsOpen = !!CW.api.state(); const live = winOpen(); const lost = !live && alive(V.lost);
-      if (wsOpen || (!live && !lost)) { if (el) el.remove(); return; }
+      if (wsOpen || (!live && !lost) || (live && V.frame)) { if (el) el.remove(); return; }   /* v95: a docked call has its own bar; this bar is now the pop-out fallback + the Rejoin offer, at the TOP */
       if (!el) { el = document.createElement('div'); el.id = 'vcBanner'; el.setAttribute('role', 'status'); document.body.appendChild(el); el.addEventListener('click', onBannerClick); }
       const who = V.client ? ' with ' + esc(V.client) : '';
       const h = live ? '<b>' + (V.inperson ? '● Recording in person' : '📞 Call in progress') + who + '</b><button type="button" class="btn sm primary" data-vb="back">Back to the call</button><button type="button" class="btn sm danger" data-vb="end">' + (V.armEnd && Date.now() - V.armEnd < 4000 ? 'Tap again to end' : 'End') + '</button>'
@@ -3618,7 +3770,7 @@ window.CW_DECKS = [
     function onBannerClick(e) {
       const b = e.target.closest('[data-vb]'); if (!b) return; const a = b.dataset.vb;
       try {
-        if (a === 'back') { if (!openClient()) { try { if (V.frame) V.frame.scrollIntoView({ behavior: 'smooth', block: 'start' }); else if (V.win) V.win.focus(); } catch (x) {} } }
+        if (a === 'back') { if (!openClient()) showCall(); }
         else if (a === 'rejoin') { if (alive(V.lost)) { const room = V.lost.room; openClient(); start(room); } else { V.lost = null; actSave(null); } }
         else if (a === 'endlost') endLost();
         else if (a === 'end') { if (V.armEnd && Date.now() - V.armEnd < 4000) { V.armEnd = 0; endCall(false); } else { V.armEnd = Date.now(); setTimeout(() => { if (V.armEnd && Date.now() - V.armEnd >= 4000) V.armEnd = 0; banner(); }, 4100); } }
@@ -3627,7 +3779,7 @@ window.CW_DECKS = [
     }
     // three parts (status+buttons / transcript / AI suggestions), each rewritten only when its own HTML changed, so a new transcript line never swaps the Use/No buttons out from under a tap
     function paint() {
-      try { banner(); } catch (e) {}
+      try { banner(); dockBar(); } catch (e) {}
       const card = document.getElementById('vcCard'); if (!card) return; const p = body().split('\u0001'); while (p.length < 3) p.push('');
       if (!card.querySelector('#vcP0')) { card.innerHTML = '<h3>Video call</h3><div id="vcP0"></div><div id="vcP1"></div><div id="vcP2"></div>'; V.html = ['', '', '']; }
       for (let i = 0; i < 3; i++) if (V.html[i] !== p[i]) { card.querySelector('#vcP' + i).innerHTML = p[i]; V.html[i] = p[i]; }
@@ -3636,13 +3788,14 @@ window.CW_DECKS = [
     function onCardClick(e) {
       const b = e.target.closest('[data-vc]'); if (!b) return; const a = b.dataset.vc;
       try {
-        if ((a === 'start' || a === 'inperson') && winOpen()) { confirmSwitch(); return; }   /* v56: one call or recording at a time: ask first */
+        if ((a === 'start' || a === 'inperson' || a === 'present') && winOpen()) { confirmSwitch(); return; }   /* v56: one call or recording at a time: ask first */
         if (a === 'start') start();
         else if (a === 'inperson') start('', 'inperson');
+        else if (a === 'present') start('', 'present');   // v95
         else if (a === 'play') playRec(b.dataset.rid);
         else if (a === 'rejoin') { if (alive(V.lost)) start(V.lost.room); else { V.lost = null; paint(); } }
         else if (a === 'endlost') endLost();   // the window is gone but the room is open: end it for everyone from here
-        else if (a === 'show') { try { if (V.frame) V.frame.scrollIntoView({ behavior: 'smooth', block: 'start' }); else V.win && V.win.focus(); } catch (x) {} }
+        else if (a === 'show') showCall();
         else if (a === 'leave') {   // two taps: one stray tap must not hang up on the homeowner
           if (V.armEnd && Date.now() - V.armEnd < 4000) { V.armEnd = 0; endCall(false); }
           else { V.armEnd = Date.now(); paint(); setTimeout(() => { if (V.armEnd && Date.now() - V.armEnd >= 4000) { V.armEnd = 0; paint(); } }, 4100); }
@@ -3667,7 +3820,7 @@ window.CW_DECKS = [
     });
     /* v56: closing the client screen no longer hangs up on the homeowner: the call keeps running and the bar offers Back to the call / End.
        A panel that never got a call going (an error) is put away. */
-    CW.hooks.onClose.push(function () { if (winOpen() && V.s && V.s.status === 'fatal') endCall(true); setTimeout(() => { try { injectCss(); banner(); } catch (e) {} }, 0); });
+    CW.hooks.onClose.push(function () { if (winOpen() && V.s && V.s.status === 'fatal') endCall(true); else if (V.frame && !V.min && window.matchMedia && matchMedia('(max-width:999px) and (orientation:portrait)').matches) setMin(true);   /* v95: leaving the client screen on a phone gives the map back; the call keeps going in the slim bar */ setTimeout(() => { try { injectCss(); banner(); } catch (e) {} }, 0); });
     /* v56: leaving the page no longer ends the room (the call panel itself leaves and keeps the room open); it is remembered, so the next open offers Rejoin */
     window.addEventListener('pagehide', () => { try { actRemember(); } catch (e) {} });
     window.addEventListener('beforeunload', e => { try { if (winOpen() && V.s && V.s.status === 'live') { e.preventDefault(); e.returnValue = ''; } } catch (x) {} });
@@ -3683,42 +3836,64 @@ window.CW_DECKS = [
 /* DoorBoss ASSISTANT v1 (Charles 10/17): every rep can ask an AI anything about their own leads, callbacks, appointments, numbers and the houses around them.
    A fifth tab "Ask AI" opens a chat panel. The question goes to the Hermes doorboss-ai service (POST /ask) with the rep's own DoorBoss sign-in token;
    the service checks the sign-in with the portal, pulls ONLY that rep's data (admins: the team) and asks DeepSeek. Read-only: it never changes, texts or emails anything.
-   Everything shown is plain text (textContent), so nothing typed by a rep or a homeowner can run as code. */
+   Everything shown is plain text (textContent), so nothing typed by a rep or a homeowner can run as code.
+   v95 (12/15, Chase: "massively beef up that AI agent ... each person's sales assistant ... they can do anything in the system: sending emails, making phone calls,
+   moving them around, updating notes"): the service now runs tools. Lookups answer at once (only the rep's own leads; checked on the server, not by the AI).
+   Anything that changes or sends comes back as a CARD (what, to whom, the exact words): Approve = POST /ask/confirm with the card's one-time signed token,
+   Edit = change the words/time and POST /ask/propose for a fresh card, Cancel = nothing happens. Texts, emails and calls ALWAYS need the Approve tap.
+   "Ask AI about this house" on the door sheet opens the chat about that lead (lead_id); a 🎤 button dictates where the phone supports it. */
 (function () {
   try {
     if (window.__dbAskLoaded) return; window.__dbAskLoaded = true;
     const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-    const CHIPS = ['Who do I call back today?', 'Best bankrupt doors near me', 'How many bankrupt homes are within half a mile?', 'Map out a walking route of bankrupt doors near me', 'Which installers around here went bankrupt?', 'What do I say if they ask if this is a scam?', '🎯 Practice objections with me'];   /* v58: area counts, maps, installers, coaching, practice */
+    const CHIPS = ['Who should I knock next?', 'Text my 3pm appt a reminder', 'Move Smith to Appointment set', 'What did I promise the Garcias?', 'Who do I call back today?', 'Best bankrupt doors near me', 'How many bankrupt homes are within half a mile?', 'Map out a walking route of bankrupt doors near me', 'Which installers around here went bankrupt?', 'What do I say if they ask if this is a scam?', '🎯 Practice objections with me'];   /* v58: area counts, maps, installers, coaching, practice */
     /* v37: managers get team-insight prompts (the service already answers over the whole team for manager/admin sign-ins) */
     const MGR_CHIPS = ['Who has not knocked today?', 'Who is under half their daily goal right now?', 'Who has gone dark for 2 days or more?', 'Who set the most appointments this week?', 'Which callbacks across the team are overdue?', 'Where did we sign this week and who did it?'];
     const isMgr = () => { try { const AA = (typeof A !== 'undefined') ? A : window.A; return !!(AA && AA.me && (AA.me.role === 'admin' || AA.me.role === 'manager')); } catch (e) { return false; } };
-    const S = { open: false, busy: false, turns: [], mode: '' };
+    const S = { open: false, busy: false, turns: [], mode: '', lead: null, dry: false };   /* v95: lead = {id, label} when opened from a door sheet */
+    const LEAD_CHIPS = ['What\'s the story on this house?', 'What did I promise them?', 'Text them a friendly follow-up', 'Set a callback tomorrow at 5pm', 'Add a note', 'Call them'];
     const $ = id => document.getElementById(id);
     const token = () => { try { return localStorage.getItem('doorboss.token') || (typeof __DBTOK !== 'undefined' ? __DBTOK : '') || ''; } catch (e) { return (typeof __DBTOK !== 'undefined' ? __DBTOK : '') || ''; } };
     const pos = () => { try { const AA = (typeof A !== 'undefined') ? A : window.A; /* the app's state is a top-level const, not window.A */ const p = AA && AA.myPos; if (!p) return null; const lat = Array.isArray(p) ? p[0] : p.lat, lng = Array.isArray(p) ? p[1] : p.lng; return (typeof lat === 'number' && typeof lng === 'number') ? { lat, lng } : null; } catch (e) { return null; } };
     const CSS = '#askPanel{position:fixed;inset:0;z-index:1450;background:var(--bg,#fff);display:flex;flex-direction:column;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}#askPanel[hidden]{display:none!important}' +
-      '.ask-top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line,#e3e7eb)}.ask-top b{flex:1;font-size:17px}.ask-log{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}' +
+      '.ask-top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line,#e3e7eb)}.ask-top b{flex:1;font-size:17px}.ask-log{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}' +
       '.ask-q,.ask-a{max-width:88%;padding:10px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.4;font-size:15px;overflow-wrap:anywhere}.ask-q{align-self:flex-end;background:var(--accent,#f05a1a);color:var(--accent-fg,#fff)}.ask-a{align-self:flex-start;background:var(--accent-soft,#fdeee6);color:inherit}.ask-a.err{background:#fff4ee;color:#8a3c0f}' +
       '.ask-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px}.ask-chips button{border:1px solid var(--line,#dfe5ea);background:transparent;color:inherit;border-radius:16px;padding:7px 11px;font-size:13px}' +
       '.ask-bar{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line,#e3e7eb)}.ask-bar input{flex:1;min-width:0;font-size:16px;padding:11px 12px;border-radius:12px;border:1px solid var(--line,#cfd6dc);background:transparent;color:inherit}' +
-      '.ask-bar button,.ask-top button{border:0;border-radius:12px;padding:10px 14px;font-weight:700;background:var(--accent,#f05a1a);color:var(--accent-fg,#fff)}.ask-top button{background:transparent;color:inherit;font-size:22px;padding:4px 10px}.ask-note{font-size:12px;opacity:.75;padding:0 14px 6px}';
+      '.ask-bar button,.ask-top button{border:0;border-radius:12px;padding:10px 14px;font-weight:700;background:var(--accent,#f05a1a);color:var(--accent-fg,#fff)}.ask-top button{background:transparent;color:inherit;font-size:22px;padding:4px 10px}.ask-note{font-size:12px;opacity:.75;padding:0 14px 6px}' +
+      /* v95: action cards, lead pill, mic */
+      '.ask-card{align-self:stretch;border:2px solid var(--accent,#f05a1a);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:6px;background:var(--bg,#fff)}.ask-card.out{border-color:#1e8cff}' +
+      '.ask-card .t{font-weight:800;font-size:15px}.ask-card .k{font-size:12px;opacity:.7;text-transform:uppercase;letter-spacing:.04em}.ask-card .to{font-size:14px}.ask-card .rc{font-size:15px;font-weight:700}' +
+      '.ask-card .bd{white-space:pre-wrap;font-size:15px;line-height:1.4;background:var(--accent-soft,#f4f6f8);border-radius:10px;padding:8px 10px;overflow-wrap:anywhere}' +
+      '.ask-card textarea,.ask-card input{font-size:16px;width:100%;box-sizing:border-box;border:1px solid var(--line,#cfd6dc);border-radius:10px;padding:8px 10px;background:transparent;color:inherit}.ask-card textarea{min-height:90px}' +
+      '.ask-card .acts{display:flex;gap:8px;flex-wrap:wrap}.ask-card .acts button{flex:1;min-width:84px;border:0;border-radius:12px;padding:11px 10px;font-weight:800;font-size:15px}' +
+      '.ask-card .ok{background:#18a058;color:#fff}.ask-card .ed{background:var(--accent-soft,#eef1f4);color:inherit}.ask-card .no{background:transparent;color:inherit;border:1px solid var(--line,#cfd6dc)!important}' +
+      '.ask-card .dry{font-size:12px;background:#fff6d6;color:#6b5200;border-radius:8px;padding:4px 8px}.ask-card .res{font-size:14px;font-weight:700}.ask-card.done{opacity:.85;border-style:dashed}' +
+      '.ask-lead{display:flex;flex:none;position:relative;z-index:2;align-items:center;gap:6px;margin:8px 14px 4px;padding:6px 10px;border-radius:12px;background:var(--bg,#fff);border:1px solid var(--accent,#f05a1a);box-shadow:0 2px 6px rgba(0,0,0,.08);font-size:13px}.ask-lead b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ask-lead button{border:0;background:transparent;color:inherit;font-size:18px;padding:0 4px}' +
+      '.ask-lead[hidden]{display:none}' +   /* v95 (12/15) Chief: the About pill never shrinks under the chat (it overlapped the first bubble on phones) and stays gone when hidden */
+      '.ask-bar .mic{background:var(--accent-soft,#eef1f4);color:inherit;padding:10px 12px}.ask-bar .mic.on{background:#e53935;color:#fff}' +
+      '.ask-chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.ask-chips::-webkit-scrollbar{display:none}.ask-chips button{flex:none;white-space:nowrap}@media (min-width:700px){.ask-chips{flex-wrap:wrap;overflow:visible}.ask-card{max-width:640px}}' +   /* v95: one swipeable row on phones so the chat keeps the screen */
+      '.ask-house{width:100%;border:1px dashed var(--accent,#f05a1a);background:transparent;color:inherit;border-radius:12px;padding:10px;min-height:44px;font-weight:700;font-size:14px}';   /* v95 (12/15) integrate: min-height 44px = a real tap target like the rest of the door card */
+    function askCss() { if ($('askCss')) return; const st = document.createElement('style'); st.id = 'askCss'; st.textContent = CSS; document.head.appendChild(st); }   /* v95 (12/15) integrate: the door-card button is added before the panel is ever built, so its style must load on its own (it showed unstyled, 22px tall) */
     function build() {
       if ($('askPanel')) return;
-      const st = document.createElement('style'); st.id = 'askCss'; st.textContent = CSS; document.head.appendChild(st);
+      askCss();
       const p = document.createElement('div'); p.id = 'askPanel'; p.hidden = true; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Ask the DoorBoss AI');
-      p.innerHTML = '<div class="ask-top"><b>✨ Ask DoorBoss AI</b><button type="button" id="askClose" aria-label="Close">×</button></div><div class="ask-log" id="askLog"></div>' +
-        '<div class="ask-note" id="askNote">Answers come only from your own doors, callbacks and appointments. It never texts or changes anything.</div><div class="ask-chips" id="askChips"></div>' +
-        '<form class="ask-bar" id="askForm"><input id="askIn" maxlength="500" placeholder="Ask anything…" autocomplete="off" aria-label="Your question"><button type="submit" id="askGo">Ask</button></form>';
+      p.innerHTML = '<div class="ask-top"><b>✨ Ask DoorBoss AI</b><button type="button" id="askClose" aria-label="Close">×</button></div><div class="ask-lead" id="askLead" hidden><span>🏠</span><b id="askLeadName"></b><button type="button" id="askLeadX" aria-label="Stop asking about this house">×</button></div><div class="ask-log" id="askLog"></div>' +
+        '<div class="ask-note" id="askNote">Answers come only from your own doors, callbacks and appointments. It only changes or sends something after you tap Approve.</div><div class="ask-chips" id="askChips"></div>' +
+        '<form class="ask-bar" id="askForm"><input id="askIn" maxlength="500" placeholder="Ask or tell me what to do…" autocomplete="off" aria-label="Your question"><button type="button" class="mic" id="askMic" aria-label="Speak" hidden>🎤</button><button type="submit" id="askGo">Ask</button></form>';
       document.body.appendChild(p);
       $('askClose').onclick = close; $('askForm').onsubmit = e => { e.preventDefault(); send($('askIn').value); };
+      $('askLeadX').onclick = () => { setLead(null); paintChips(); };
+      voiceSetup();
       document.addEventListener('keydown', e => { if (S.open && e.key === 'Escape') close(); });
     }
     function line(cls, text) { const d = document.createElement('div'); d.className = cls; d.textContent = text; $('askLog').appendChild(d); $('askLog').scrollTop = $('askLog').scrollHeight; return d; }
     function paintChips() {
       const chips = $('askChips'); if (!chips) return; chips.textContent = ''; const m = isMgr();
-      const list = S.mode === 'practice' ? ['⏹ Stop practice'] : (m ? MGR_CHIPS.concat(CHIPS.slice(0, 3), ['🎯 Practice objections with me']) : CHIPS);
+      const list = S.mode === 'practice' ? ['⏹ Stop practice'] : S.lead ? LEAD_CHIPS : (m ? MGR_CHIPS.concat(CHIPS.slice(0, 4), ['🎯 Practice objections with me']) : CHIPS);
       for (const c of list) { const b = document.createElement('button'); b.type = 'button'; b.textContent = c; b.onclick = () => chip(c); chips.appendChild(b); }
-      const n = $('askNote'); if (n) n.textContent = m ? 'Manager view: answers come from the whole team’s doors, callbacks and appointments. It never texts or changes anything.' : 'Answers come only from your own doors, callbacks and appointments. It never texts or changes anything.';
+      const n = $('askNote'); if (n) n.textContent = (m ? 'Manager view: answers come from the whole team’s doors, callbacks and appointments.' : 'Answers come only from your own doors, callbacks and appointments.') + ' It only changes or sends something after you tap Approve.';
     }
     /* v58: practice mode = the AI plays a homeowner and coaches with the approved lines */
     function chip(c) {
@@ -3759,7 +3934,7 @@ window.CW_DECKS = [
         try { toast(plan.length + ' doors · ' + fmtDist(plan.reduce((t, x) => t + x.leg, 0)) + ' walking'); } catch (e) {}
       } catch (e) { console.warn('ask action', e); try { toast('Could not put that on the map'); } catch (x) {} }
     }
-    function open() { build(); paintChips(); $('askPanel').hidden = false; S.open = true; if (!$('askLog').children.length) line('ask-a', isMgr() ? 'Hi! Ask me about the team: who has not knocked today, who is under goal, who went dark, who is setting appointments.' : 'Hi! Ask me anything: bankrupt doors near you, how many are within half a mile, which installers went under, what to say at the door, or "map out a route for me". Want to warm up? Tap Practice objections.'); setTimeout(() => { try { $('askIn').focus(); } catch (e) {} }, 50); }
+    function open(lead) { build(); if (lead && lead.id) setLead(lead); paintChips(); $('askPanel').hidden = false; S.open = true; if (!$('askLog').children.length) line('ask-a', isMgr() ? 'Hi! Ask me about the team: who has not knocked today, who is under goal, who went dark, who is setting appointments.' : 'Hi! Ask me anything: bankrupt doors near you, how many are within half a mile, which installers went under, what to say at the door, or "map out a route for me". Want to warm up? Tap Practice objections.'); setTimeout(() => { try { $('askIn').focus(); } catch (e) {} }, 50); }
     function close() { if ($('askPanel')) $('askPanel').hidden = true; S.open = false; }
     async function send(q) {
       q = String(q || '').trim(); if (!q || S.busy) return; $('askIn').value = '';
@@ -3768,17 +3943,98 @@ window.CW_DECKS = [
       const tok = token(); if (!tok) { line('ask-a err', 'Sign out and sign back in to DoorBoss once, then ask again.'); return; }
       S.busy = true; $('askGo').disabled = true; const wait = line('ask-a', 'Looking through your doors…');
       try {
-        const p = pos(); const body = { question: q, history: S.turns.slice(-6) }; if (p) { body.lat = p.lat; body.lng = p.lng; } if (S.mode) body.mode = S.mode;
+        const p = pos(); const body = { question: q, history: S.turns.slice(-6) }; if (p) { body.lat = p.lat; body.lng = p.lng; } if (S.mode) body.mode = S.mode; else if (S.lead) body.lead_id = S.lead.id;
         const r = await fetch(AI_BASE + '/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined });
         let j = {}; try { j = await r.json(); } catch (e) {}
         if (!r.ok) throw new Error(j.error || ('error ' + r.status));
         wait.textContent = String(j.answer || '').slice(0, 3000) || 'No answer came back, try again.';
         if (j.action && j.action.type === 'map') actionRow(j.action);
+        if (Array.isArray(j.actions)) { S.dry = j.actions_mode !== 'live'; for (const a of j.actions.slice(0, 3)) card(a); }   /* v95: proposed actions -> Approve / Edit / Cancel */
         S.turns.push({ role: 'user', text: q }, { role: 'assistant', text: wait.textContent }); if (S.turns.length > 12) S.turns = S.turns.slice(-12);
       } catch (e) {
         wait.className = 'ask-a err'; const m = String((e && e.message) || ''); wait.textContent = /abort|timeout/i.test(m) ? 'That took too long. Try again in a moment.' : /fetch/i.test(m) ? 'Could not reach the assistant. Check your signal and try again.' : m.charAt(0).toUpperCase() + m.slice(1) + '.';
       }
       S.busy = false; $('askGo').disabled = false;
+    }
+    /* ---------- v95: proposed-action cards ---------- */
+    async function post(path, body) {
+      const tok = token(); if (!tok) throw new Error('Sign out and sign back in to DoorBoss once, then try again');
+      const r = await fetch(AI_BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
+      let j = {}; try { j = await r.json(); } catch (e) {}
+      if (!r.ok) { const er = new Error(j.error || ('error ' + r.status)); er.status = r.status; throw er; }
+      return j;
+    }
+    const EDITABLE = { draft_and_send_text: [['message', 'Text']], draft_and_send_email: [['subject', 'Subject'], ['body', 'Email']], add_note: [['note', 'Note']], schedule_callback: [['when', 'When (YYYY-MM-DD HH:MM)'], ['note', 'Note']], schedule_appointment: [['when', 'When (YYYY-MM-DD HH:MM)'], ['note', 'Note']], move_stage: [['stage', 'Stage'], ['when', 'When (YYYY-MM-DD HH:MM, Call Back / Appointment only)'], ['note', 'Note']], update_lead_fields: [['owner_phone', 'Phone'], ['owner_email', 'Email']] };
+    const vegas = iso => { try { const d = new Date(iso); const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d); const g = t => (f.find(x => x.type === t) || {}).value || ''; return g('year') + '-' + g('month') + '-' + g('day') + ' ' + g('hour').replace('24', '00') + ':' + g('minute'); } catch (e) { return ''; } };
+    function argsOf(P) { const a = Object.assign({}, P); delete a.tool; delete a.to; if (a.fields) { Object.assign(a, a.fields); delete a.fields; } if (a.when) a.when = vegas(a.when); return a; }
+    function el(tag, cls, text) { const d = document.createElement(tag); if (cls) d.className = cls; if (text != null) d.textContent = text; return d; }
+    function card(a, replace) {
+      const c = a.card || {}; const P = a.payload || {}; const out = c.kind === 'outward';
+      const box = el('div', 'ask-card' + (out ? ' out' : '')); box.setAttribute('data-tool', P.tool || '');
+      box.appendChild(el('div', 'k', out ? (c.channel === 'call' ? 'Call — needs your OK' : 'Sends to the homeowner — needs your OK') : 'Change — needs your OK'));
+      box.appendChild(el('div', 't', c.title || 'Action'));
+      if (c.to) box.appendChild(el('div', 'to', c.to));
+      if (c.recipient) box.appendChild(el('div', 'rc', (c.channel === 'email' ? '✉️ ' : c.channel === 'call' ? '📞 ' : '💬 ') + c.recipient + (c.from ? '  ·  from ' + c.from : '')));
+      if (c.subject) box.appendChild(el('div', 'to', 'Subject: ' + c.subject));
+      if (c.body) box.appendChild(el('div', 'bd', c.body));
+      if (S.dry) box.appendChild(el('div', 'dry', 'Practice mode is on: Approve shows what would happen, nothing is really sent or changed.'));
+      const acts = el('div', 'acts'); const ok = el('button', 'ok', out ? (c.channel === 'call' ? 'Approve & call' : 'Approve & send') : 'Approve'); const ed = el('button', 'ed', 'Edit'); const no = el('button', 'no', 'Cancel');
+      [ok, ed, no].forEach(b => { b.type = 'button'; acts.appendChild(b); }); if (!EDITABLE[P.tool]) ed.hidden = true;
+      box.appendChild(acts); const res = el('div', 'res'); box.appendChild(res);
+      const finish = (msg, cls) => { acts.remove(); res.textContent = msg; box.classList.add('done'); if (cls) res.style.color = cls; };
+      no.onclick = () => finish('Cancelled. Nothing was sent or changed.');
+      ok.onclick = async () => {
+        ok.disabled = ed.disabled = no.disabled = true; ok.textContent = 'Working…';
+        try {
+          const j = await post('/ask/confirm', { token: a.token, payload: P });
+          finish((j.dry_run ? '🧪 ' : '✅ ') + (j.done || 'Done.'), j.dry_run ? '' : '#18a058');
+          if (j.open_url && /^https:\/\//i.test(String(j.open_url))) {   /* v95 (12/15) review: only a normal https link is ever opened */ const b = el('button', 'ok', 'Open in GoHighLevel to call'); b.type = 'button'; b.style.cssText = 'border:0;border-radius:12px;padding:11px;font-weight:800;background:#1e8cff;color:#fff'; b.onclick = () => { try { window.open(j.open_url, '_blank', 'noopener'); } catch (e) {} }; box.appendChild(b); }
+        } catch (e) { const m = String((e && e.message) || 'That did not go through').replace(/\.$/, '') + '.'; if (e && (e.status === 403 || e.status === 409 || e.status === 410)) { finish(m, '#b3261e'); return; }   /* v95 (12/15) review: a used, expired or changed approval can never work again, so the card closes instead of offering Try again forever */ ok.disabled = ed.disabled = no.disabled = false; ok.textContent = 'Try again'; res.textContent = m; res.style.color = '#b3261e'; }
+      };
+      ed.onclick = () => {
+        const args = argsOf(P); const form = el('div'); form.style.cssText = 'display:flex;flex-direction:column;gap:6px';
+        const inputs = {};
+        for (const [k, label] of (EDITABLE[P.tool] || [])) { form.appendChild(el('div', 'k', label)); const big = k === 'message' || k === 'body' || k === 'note'; const i = el(big ? 'textarea' : 'input'); i.value = args[k] == null ? '' : String(args[k]); i.setAttribute('data-k', k); inputs[k] = i; form.appendChild(i); }
+        const save = el('button', 'ok', 'Update card'); save.type = 'button'; save.style.cssText = 'border:0;border-radius:12px;padding:11px;font-weight:800;background:var(--accent,#f05a1a);color:#fff';
+        form.appendChild(save); acts.hidden = true; const bd = box.querySelector('.bd'); if (bd) bd.hidden = true; box.insertBefore(form, acts);
+        save.onclick = async () => {
+          for (const k in inputs) { const v = inputs[k].value.trim(); if (v) args[k] = v; else delete args[k]; }
+          save.disabled = true; save.textContent = 'Checking…';
+          try { const j = await post('/ask/propose', { tool: P.tool, args }); card(j, box); }
+          catch (e) { save.disabled = false; save.textContent = 'Update card'; res.textContent = String((e && e.message) || 'Could not update') + '.'; res.style.color = '#b3261e'; }
+        };
+      };
+      if (replace && replace.parentNode) replace.parentNode.replaceChild(box, replace); else $('askLog').appendChild(box);
+      $('askLog').scrollTop = $('askLog').scrollHeight; return box;
+    }
+    /* ---------- v95: lead-context mode (opened from the door sheet) ---------- */
+    function setLead(lead) {
+      S.lead = lead && lead.id ? { id: String(lead.id), label: String(lead.label || 'this house') } : null; S.turns = [];
+      const b = $('askLead'); if (!b) return; b.hidden = !S.lead; $('askLeadName').textContent = S.lead ? 'About: ' + S.lead.label : '';
+      if (S.lead) line('ask-a', 'Ask me about ' + S.lead.label + ', or tell me what to do (text, note, callback, stage, call).');
+    }
+    function houseButton() {
+      try {
+        const AA = (typeof A !== 'undefined') ? A : window.A; const sb = $('sheetBody'); if (!sb || !AA || !AA.sheetProp || sb.querySelector('.ask-house')) return;
+        const p = AA.sheetProp; const st = sb.querySelector('.stack'); if (!st || !p.id) return;
+        askCss(); const b = el('button', 'ask-house', '✨ Ask AI about this house'); b.type = 'button';
+        b.onclick = e => { e.preventDefault(); e.stopPropagation(); build(); open({ id: p.id, label: [p.address, p.owner_name].filter(Boolean).join(' · ') }); };
+        st.appendChild(b);
+      } catch (e) {}
+    }
+    function watchSheet() { const sb = $('sheetBody'); if (!sb || sb.__askObs) return; sb.__askObs = new MutationObserver(houseButton); sb.__askObs.observe(sb, { childList: true }); houseButton(); }
+    /* ---------- v95: voice input (Web Speech, where the phone has it) ---------- */
+    function voiceSetup() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition; const mic = $('askMic'); if (!SR || !mic) return;
+      mic.hidden = false; let rec = null;
+      mic.onclick = () => {
+        if (rec) { try { rec.stop(); } catch (e) {} return; }
+        try { rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true; rec.maxAlternatives = 1; } catch (e) { rec = null; return; }
+        mic.classList.add('on');
+        rec.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; $('askIn').value = t; if (ev.results[ev.results.length - 1].isFinal) { const q = t; setTimeout(() => send(q), 150); } };
+        rec.onend = rec.onerror = () => { mic.classList.remove('on'); rec = null; };
+        try { rec.start(); } catch (e) { mic.classList.remove('on'); rec = null; }
+      };
     }
     function addTab() {
       const bar = $('tabbar'); if (!bar || $('tabAsk')) return;
@@ -3786,7 +4042,7 @@ window.CW_DECKS = [
       b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Ask AI';
       b.onclick = e => { e.stopPropagation(); e.preventDefault(); open(); }; bar.appendChild(b);
     }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addTab); else addTab();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { addTab(); watchSheet(); }); else { addTab(); watchSheet(); }
     window.DBAsk = { open, close, send };
   } catch (err) { console.warn('assistant failed to start (the rest of DoorBoss is unaffected):', err); }
 })();
@@ -3931,10 +4187,10 @@ window.CW_DECKS = [
     function profileCard() {
       /* the rep's own record: totals, streak, best day, badges earned vs locked, what is next. All computed by the service from real knocks; nothing hand-awarded. */
       const p = P.profile; if (!p) return '<div class="card stack" id="pfProfile"><h3 style="font-size:18px">Your record</h3><div class="pf-dim">Loading…</div></div>';
-      const s = p.profile || {}; const tile = (n, l) => '<div style="flex:1 1 70px;min-width:70px;text-align:center;padding:8px 4px;border-radius:10px;background:var(--line,#eef1f4)"><div class="pf-n" style="font-size:20px">' + esc(n) + '</div><div class="pf-dim" style="font-size:12px">' + esc(l) + '</div></div>';
+      const s = p.profile || {}; const tile = (n, l) => '<div style="flex:1 1 70px;min-width:70px;text-align:center;padding:10px 4px;border-radius:10px;background:var(--surface-2,#f6f8fa);border:1px solid var(--line,#dfe5ea)"><div class="pf-n" style="font-size:22px">' + esc(n) + '</div><div class="pf-dim" style="font-size:12px">' + esc(l) + '</div></div>';
       const ICON = { first_door: '🚪', doors_50: '🥉', doors_100: '💯', doors_500: '🥈', doors_1000: '🥇', big_day_60: '⚡', big_day_100: '🔥', first_appt: '📅', appts_10: '📆', first_signed: '✍️', streak_3: '🔗', streak_7: '🗓️', streak_14: '🏔️', week_250: '🚀', derby_win: '🏆' };
       return '<div class="card stack" id="pfProfile"><h3 style="font-size:18px">Your record <span class="pf-dim">· ' + esc(p.earned) + ' of ' + esc((p.badges || []).length) + ' badges</span></h3>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tile(s.doors || 0, 'doors') + tile(s.appts || 0, 'appointments') + tile(s.signed || 0, 'signed') + tile(s.streak || 0, 'day streak') + tile(s.best_day ? s.best_day.n : 0, 'best day') + '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tile(s.doors || 0, 'doors') + tile(s.appts || 0, 'appts') + tile(s.signed || 0, 'signed') + tile(s.streak || 0, 'day streak') + tile(s.best_day ? s.best_day.n : 0, 'best day') + '</div>' +
         '<div class="pf-badges" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + (p.badges || []).map(b => '<span class="pf-badge' + (b.earned ? ' on' : '') + '" title="' + esc(b.how) + '" style="border:1px solid var(--line,#dfe5ea);border-radius:14px;padding:5px 9px;font-size:13px;' + (b.earned ? 'background:#fff4ee;border-color:#f05a1a;font-weight:700' : 'opacity:.45') + '">' + (ICON[b.id] || '') + ' ' + esc(b.label) + '</span>').join('') + '</div>' +
         ((p.next || []).length ? '<div class="pf-dim" style="margin-top:6px">Next: ' + esc(p.next.join(' · ')) + '</div>' : '') +
         (s.best_week ? '<div class="pf-dim">Best week: ' + esc(s.best_week.n) + ' doors (week of ' + esc(s.best_week.week_of) + ')' + (s.derby_wins ? ' · ' + esc(s.derby_wins) + ' competition win' + (s.derby_wins > 1 ? 's' : '') : '') + '</div>' : '') + '</div>';
@@ -4248,7 +4504,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v94';
+        const BUG_BUILD = 'v95';   /* v95 (12/15) sprint: video dock, UX polish, assistant actions, present flow */
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
