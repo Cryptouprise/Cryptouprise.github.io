@@ -3810,16 +3810,22 @@ window.CW_DECKS = [
 /* DoorBoss ASSISTANT v1 (Charles 10/17): every rep can ask an AI anything about their own leads, callbacks, appointments, numbers and the houses around them.
    A fifth tab "Ask AI" opens a chat panel. The question goes to the Hermes doorboss-ai service (POST /ask) with the rep's own DoorBoss sign-in token;
    the service checks the sign-in with the portal, pulls ONLY that rep's data (admins: the team) and asks DeepSeek. Read-only: it never changes, texts or emails anything.
-   Everything shown is plain text (textContent), so nothing typed by a rep or a homeowner can run as code. */
+   Everything shown is plain text (textContent), so nothing typed by a rep or a homeowner can run as code.
+   v95 (12/15, Chase: "massively beef up that AI agent ... each person's sales assistant ... they can do anything in the system: sending emails, making phone calls,
+   moving them around, updating notes"): the service now runs tools. Lookups answer at once (only the rep's own leads; checked on the server, not by the AI).
+   Anything that changes or sends comes back as a CARD (what, to whom, the exact words): Approve = POST /ask/confirm with the card's one-time signed token,
+   Edit = change the words/time and POST /ask/propose for a fresh card, Cancel = nothing happens. Texts, emails and calls ALWAYS need the Approve tap.
+   "Ask AI about this house" on the door sheet opens the chat about that lead (lead_id); a 🎤 button dictates where the phone supports it. */
 (function () {
   try {
     if (window.__dbAskLoaded) return; window.__dbAskLoaded = true;
     const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-    const CHIPS = ['Who do I call back today?', 'Best bankrupt doors near me', 'How many bankrupt homes are within half a mile?', 'Map out a walking route of bankrupt doors near me', 'Which installers around here went bankrupt?', 'What do I say if they ask if this is a scam?', '🎯 Practice objections with me'];   /* v58: area counts, maps, installers, coaching, practice */
+    const CHIPS = ['Who should I knock next?', 'Text my 3pm appt a reminder', 'Move Smith to Appointment set', 'What did I promise the Garcias?', 'Who do I call back today?', 'Best bankrupt doors near me', 'How many bankrupt homes are within half a mile?', 'Map out a walking route of bankrupt doors near me', 'Which installers around here went bankrupt?', 'What do I say if they ask if this is a scam?', '🎯 Practice objections with me'];   /* v58: area counts, maps, installers, coaching, practice */
     /* v37: managers get team-insight prompts (the service already answers over the whole team for manager/admin sign-ins) */
     const MGR_CHIPS = ['Who has not knocked today?', 'Who is under half their daily goal right now?', 'Who has gone dark for 2 days or more?', 'Who set the most appointments this week?', 'Which callbacks across the team are overdue?', 'Where did we sign this week and who did it?'];
     const isMgr = () => { try { const AA = (typeof A !== 'undefined') ? A : window.A; return !!(AA && AA.me && (AA.me.role === 'admin' || AA.me.role === 'manager')); } catch (e) { return false; } };
-    const S = { open: false, busy: false, turns: [], mode: '' };
+    const S = { open: false, busy: false, turns: [], mode: '', lead: null, dry: false };   /* v95: lead = {id, label} when opened from a door sheet */
+    const LEAD_CHIPS = ['What\'s the story on this house?', 'What did I promise them?', 'Text them a friendly follow-up', 'Set a callback tomorrow at 5pm', 'Add a note', 'Call them'];
     const $ = id => document.getElementById(id);
     const token = () => { try { return localStorage.getItem('doorboss.token') || (typeof __DBTOK !== 'undefined' ? __DBTOK : '') || ''; } catch (e) { return (typeof __DBTOK !== 'undefined' ? __DBTOK : '') || ''; } };
     const pos = () => { try { const AA = (typeof A !== 'undefined') ? A : window.A; /* the app's state is a top-level const, not window.A */ const p = AA && AA.myPos; if (!p) return null; const lat = Array.isArray(p) ? p[0] : p.lat, lng = Array.isArray(p) ? p[1] : p.lng; return (typeof lat === 'number' && typeof lng === 'number') ? { lat, lng } : null; } catch (e) { return null; } };
@@ -3828,24 +3834,38 @@ window.CW_DECKS = [
       '.ask-q,.ask-a{max-width:88%;padding:10px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.4;font-size:15px;overflow-wrap:anywhere}.ask-q{align-self:flex-end;background:var(--accent,#f05a1a);color:var(--accent-fg,#fff)}.ask-a{align-self:flex-start;background:var(--accent-soft,#fdeee6);color:inherit}.ask-a.err{background:#fff4ee;color:#8a3c0f}' +
       '.ask-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px}.ask-chips button{border:1px solid var(--line,#dfe5ea);background:transparent;color:inherit;border-radius:16px;padding:7px 11px;font-size:13px}' +
       '.ask-bar{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line,#e3e7eb)}.ask-bar input{flex:1;min-width:0;font-size:16px;padding:11px 12px;border-radius:12px;border:1px solid var(--line,#cfd6dc);background:transparent;color:inherit}' +
-      '.ask-bar button,.ask-top button{border:0;border-radius:12px;padding:10px 14px;font-weight:700;background:var(--accent,#f05a1a);color:var(--accent-fg,#fff)}.ask-top button{background:transparent;color:inherit;font-size:22px;padding:4px 10px}.ask-note{font-size:12px;opacity:.75;padding:0 14px 6px}';
+      '.ask-bar button,.ask-top button{border:0;border-radius:12px;padding:10px 14px;font-weight:700;background:var(--accent,#f05a1a);color:var(--accent-fg,#fff)}.ask-top button{background:transparent;color:inherit;font-size:22px;padding:4px 10px}.ask-note{font-size:12px;opacity:.75;padding:0 14px 6px}' +
+      /* v95: action cards, lead pill, mic */
+      '.ask-card{align-self:stretch;border:2px solid var(--accent,#f05a1a);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:6px;background:var(--bg,#fff)}.ask-card.out{border-color:#1e8cff}' +
+      '.ask-card .t{font-weight:800;font-size:15px}.ask-card .k{font-size:12px;opacity:.7;text-transform:uppercase;letter-spacing:.04em}.ask-card .to{font-size:14px}.ask-card .rc{font-size:15px;font-weight:700}' +
+      '.ask-card .bd{white-space:pre-wrap;font-size:15px;line-height:1.4;background:var(--accent-soft,#f4f6f8);border-radius:10px;padding:8px 10px;overflow-wrap:anywhere}' +
+      '.ask-card textarea,.ask-card input{font-size:16px;width:100%;box-sizing:border-box;border:1px solid var(--line,#cfd6dc);border-radius:10px;padding:8px 10px;background:transparent;color:inherit}.ask-card textarea{min-height:90px}' +
+      '.ask-card .acts{display:flex;gap:8px;flex-wrap:wrap}.ask-card .acts button{flex:1;min-width:84px;border:0;border-radius:12px;padding:11px 10px;font-weight:800;font-size:15px}' +
+      '.ask-card .ok{background:#18a058;color:#fff}.ask-card .ed{background:var(--accent-soft,#eef1f4);color:inherit}.ask-card .no{background:transparent;color:inherit;border:1px solid var(--line,#cfd6dc)!important}' +
+      '.ask-card .dry{font-size:12px;background:#fff6d6;color:#6b5200;border-radius:8px;padding:4px 8px}.ask-card .res{font-size:14px;font-weight:700}.ask-card.done{opacity:.85;border-style:dashed}' +
+      '.ask-lead{display:flex;align-items:center;gap:6px;margin:8px 14px 0;padding:6px 10px;border-radius:12px;background:var(--accent-soft,#fdeee6);font-size:13px}.ask-lead b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ask-lead button{border:0;background:transparent;color:inherit;font-size:18px;padding:0 4px}' +
+      '.ask-bar .mic{background:var(--accent-soft,#eef1f4);color:inherit;padding:10px 12px}.ask-bar .mic.on{background:#e53935;color:#fff}' +
+      '.ask-chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.ask-chips::-webkit-scrollbar{display:none}.ask-chips button{flex:none;white-space:nowrap}@media (min-width:700px){.ask-chips{flex-wrap:wrap;overflow:visible}.ask-card{max-width:640px}}' +   /* v95: one swipeable row on phones so the chat keeps the screen */
+      '.ask-house{width:100%;border:1px dashed var(--accent,#f05a1a);background:transparent;color:inherit;border-radius:12px;padding:10px;font-weight:700;font-size:14px}';
     function build() {
       if ($('askPanel')) return;
       const st = document.createElement('style'); st.id = 'askCss'; st.textContent = CSS; document.head.appendChild(st);
       const p = document.createElement('div'); p.id = 'askPanel'; p.hidden = true; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Ask the DoorBoss AI');
-      p.innerHTML = '<div class="ask-top"><b>✨ Ask DoorBoss AI</b><button type="button" id="askClose" aria-label="Close">×</button></div><div class="ask-log" id="askLog"></div>' +
-        '<div class="ask-note" id="askNote">Answers come only from your own doors, callbacks and appointments. It never texts or changes anything.</div><div class="ask-chips" id="askChips"></div>' +
-        '<form class="ask-bar" id="askForm"><input id="askIn" maxlength="500" placeholder="Ask anything…" autocomplete="off" aria-label="Your question"><button type="submit" id="askGo">Ask</button></form>';
+      p.innerHTML = '<div class="ask-top"><b>✨ Ask DoorBoss AI</b><button type="button" id="askClose" aria-label="Close">×</button></div><div class="ask-lead" id="askLead" hidden><span>🏠</span><b id="askLeadName"></b><button type="button" id="askLeadX" aria-label="Stop asking about this house">×</button></div><div class="ask-log" id="askLog"></div>' +
+        '<div class="ask-note" id="askNote">Answers come only from your own doors, callbacks and appointments. It only changes or sends something after you tap Approve.</div><div class="ask-chips" id="askChips"></div>' +
+        '<form class="ask-bar" id="askForm"><input id="askIn" maxlength="500" placeholder="Ask or tell me what to do…" autocomplete="off" aria-label="Your question"><button type="button" class="mic" id="askMic" aria-label="Speak" hidden>🎤</button><button type="submit" id="askGo">Ask</button></form>';
       document.body.appendChild(p);
       $('askClose').onclick = close; $('askForm').onsubmit = e => { e.preventDefault(); send($('askIn').value); };
+      $('askLeadX').onclick = () => { setLead(null); paintChips(); };
+      voiceSetup();
       document.addEventListener('keydown', e => { if (S.open && e.key === 'Escape') close(); });
     }
     function line(cls, text) { const d = document.createElement('div'); d.className = cls; d.textContent = text; $('askLog').appendChild(d); $('askLog').scrollTop = $('askLog').scrollHeight; return d; }
     function paintChips() {
       const chips = $('askChips'); if (!chips) return; chips.textContent = ''; const m = isMgr();
-      const list = S.mode === 'practice' ? ['⏹ Stop practice'] : (m ? MGR_CHIPS.concat(CHIPS.slice(0, 3), ['🎯 Practice objections with me']) : CHIPS);
+      const list = S.mode === 'practice' ? ['⏹ Stop practice'] : S.lead ? LEAD_CHIPS : (m ? MGR_CHIPS.concat(CHIPS.slice(0, 4), ['🎯 Practice objections with me']) : CHIPS);
       for (const c of list) { const b = document.createElement('button'); b.type = 'button'; b.textContent = c; b.onclick = () => chip(c); chips.appendChild(b); }
-      const n = $('askNote'); if (n) n.textContent = m ? 'Manager view: answers come from the whole team’s doors, callbacks and appointments. It never texts or changes anything.' : 'Answers come only from your own doors, callbacks and appointments. It never texts or changes anything.';
+      const n = $('askNote'); if (n) n.textContent = (m ? 'Manager view: answers come from the whole team’s doors, callbacks and appointments.' : 'Answers come only from your own doors, callbacks and appointments.') + ' It only changes or sends something after you tap Approve.';
     }
     /* v58: practice mode = the AI plays a homeowner and coaches with the approved lines */
     function chip(c) {
@@ -3886,7 +3906,7 @@ window.CW_DECKS = [
         try { toast(plan.length + ' doors · ' + fmtDist(plan.reduce((t, x) => t + x.leg, 0)) + ' walking'); } catch (e) {}
       } catch (e) { console.warn('ask action', e); try { toast('Could not put that on the map'); } catch (x) {} }
     }
-    function open() { build(); paintChips(); $('askPanel').hidden = false; S.open = true; if (!$('askLog').children.length) line('ask-a', isMgr() ? 'Hi! Ask me about the team: who has not knocked today, who is under goal, who went dark, who is setting appointments.' : 'Hi! Ask me anything: bankrupt doors near you, how many are within half a mile, which installers went under, what to say at the door, or "map out a route for me". Want to warm up? Tap Practice objections.'); setTimeout(() => { try { $('askIn').focus(); } catch (e) {} }, 50); }
+    function open(lead) { build(); if (lead && lead.id) setLead(lead); paintChips(); $('askPanel').hidden = false; S.open = true; if (!$('askLog').children.length) line('ask-a', isMgr() ? 'Hi! Ask me about the team: who has not knocked today, who is under goal, who went dark, who is setting appointments.' : 'Hi! Ask me anything: bankrupt doors near you, how many are within half a mile, which installers went under, what to say at the door, or "map out a route for me". Want to warm up? Tap Practice objections.'); setTimeout(() => { try { $('askIn').focus(); } catch (e) {} }, 50); }
     function close() { if ($('askPanel')) $('askPanel').hidden = true; S.open = false; }
     async function send(q) {
       q = String(q || '').trim(); if (!q || S.busy) return; $('askIn').value = '';
@@ -3895,17 +3915,98 @@ window.CW_DECKS = [
       const tok = token(); if (!tok) { line('ask-a err', 'Sign out and sign back in to DoorBoss once, then ask again.'); return; }
       S.busy = true; $('askGo').disabled = true; const wait = line('ask-a', 'Looking through your doors…');
       try {
-        const p = pos(); const body = { question: q, history: S.turns.slice(-6) }; if (p) { body.lat = p.lat; body.lng = p.lng; } if (S.mode) body.mode = S.mode;
+        const p = pos(); const body = { question: q, history: S.turns.slice(-6) }; if (p) { body.lat = p.lat; body.lng = p.lng; } if (S.mode) body.mode = S.mode; else if (S.lead) body.lead_id = S.lead.id;
         const r = await fetch(AI_BASE + '/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined });
         let j = {}; try { j = await r.json(); } catch (e) {}
         if (!r.ok) throw new Error(j.error || ('error ' + r.status));
         wait.textContent = String(j.answer || '').slice(0, 3000) || 'No answer came back, try again.';
         if (j.action && j.action.type === 'map') actionRow(j.action);
+        if (Array.isArray(j.actions)) { S.dry = j.actions_mode !== 'live'; for (const a of j.actions.slice(0, 3)) card(a); }   /* v95: proposed actions -> Approve / Edit / Cancel */
         S.turns.push({ role: 'user', text: q }, { role: 'assistant', text: wait.textContent }); if (S.turns.length > 12) S.turns = S.turns.slice(-12);
       } catch (e) {
         wait.className = 'ask-a err'; const m = String((e && e.message) || ''); wait.textContent = /abort|timeout/i.test(m) ? 'That took too long. Try again in a moment.' : /fetch/i.test(m) ? 'Could not reach the assistant. Check your signal and try again.' : m.charAt(0).toUpperCase() + m.slice(1) + '.';
       }
       S.busy = false; $('askGo').disabled = false;
+    }
+    /* ---------- v95: proposed-action cards ---------- */
+    async function post(path, body) {
+      const tok = token(); if (!tok) throw new Error('Sign out and sign back in to DoorBoss once, then try again');
+      const r = await fetch(AI_BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
+      let j = {}; try { j = await r.json(); } catch (e) {}
+      if (!r.ok) throw new Error(j.error || ('error ' + r.status));
+      return j;
+    }
+    const EDITABLE = { draft_and_send_text: [['message', 'Text']], draft_and_send_email: [['subject', 'Subject'], ['body', 'Email']], add_note: [['note', 'Note']], schedule_callback: [['when', 'When (YYYY-MM-DD HH:MM)'], ['note', 'Note']], schedule_appointment: [['when', 'When (YYYY-MM-DD HH:MM)'], ['note', 'Note']], move_stage: [['stage', 'Stage'], ['when', 'When (YYYY-MM-DD HH:MM, Call Back / Appointment only)'], ['note', 'Note']], update_lead_fields: [['owner_phone', 'Phone'], ['owner_email', 'Email']] };
+    const vegas = iso => { try { const d = new Date(iso); const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d); const g = t => (f.find(x => x.type === t) || {}).value || ''; return g('year') + '-' + g('month') + '-' + g('day') + ' ' + g('hour').replace('24', '00') + ':' + g('minute'); } catch (e) { return ''; } };
+    function argsOf(P) { const a = Object.assign({}, P); delete a.tool; delete a.to; if (a.fields) { Object.assign(a, a.fields); delete a.fields; } if (a.when) a.when = vegas(a.when); return a; }
+    function el(tag, cls, text) { const d = document.createElement(tag); if (cls) d.className = cls; if (text != null) d.textContent = text; return d; }
+    function card(a, replace) {
+      const c = a.card || {}; const P = a.payload || {}; const out = c.kind === 'outward';
+      const box = el('div', 'ask-card' + (out ? ' out' : '')); box.setAttribute('data-tool', P.tool || '');
+      box.appendChild(el('div', 'k', out ? (c.channel === 'call' ? 'Call — needs your OK' : 'Sends to the homeowner — needs your OK') : 'Change — needs your OK'));
+      box.appendChild(el('div', 't', c.title || 'Action'));
+      if (c.to) box.appendChild(el('div', 'to', c.to));
+      if (c.recipient) box.appendChild(el('div', 'rc', (c.channel === 'email' ? '✉️ ' : c.channel === 'call' ? '📞 ' : '💬 ') + c.recipient + (c.from ? '  ·  from ' + c.from : '')));
+      if (c.subject) box.appendChild(el('div', 'to', 'Subject: ' + c.subject));
+      if (c.body) box.appendChild(el('div', 'bd', c.body));
+      if (S.dry) box.appendChild(el('div', 'dry', 'Practice mode is on: Approve shows what would happen, nothing is really sent or changed.'));
+      const acts = el('div', 'acts'); const ok = el('button', 'ok', out ? (c.channel === 'call' ? 'Approve & call' : 'Approve & send') : 'Approve'); const ed = el('button', 'ed', 'Edit'); const no = el('button', 'no', 'Cancel');
+      [ok, ed, no].forEach(b => { b.type = 'button'; acts.appendChild(b); }); if (!EDITABLE[P.tool]) ed.hidden = true;
+      box.appendChild(acts); const res = el('div', 'res'); box.appendChild(res);
+      const finish = (msg, cls) => { acts.remove(); res.textContent = msg; box.classList.add('done'); if (cls) res.style.color = cls; };
+      no.onclick = () => finish('Cancelled. Nothing was sent or changed.');
+      ok.onclick = async () => {
+        ok.disabled = ed.disabled = no.disabled = true; ok.textContent = 'Working…';
+        try {
+          const j = await post('/ask/confirm', { token: a.token, payload: P });
+          finish((j.dry_run ? '🧪 ' : '✅ ') + (j.done || 'Done.'), j.dry_run ? '' : '#18a058');
+          if (j.open_url) { const b = el('button', 'ok', 'Open in GoHighLevel to call'); b.type = 'button'; b.style.cssText = 'border:0;border-radius:12px;padding:11px;font-weight:800;background:#1e8cff;color:#fff'; b.onclick = () => { try { window.open(j.open_url, '_blank', 'noopener'); } catch (e) {} }; box.appendChild(b); }
+        } catch (e) { ok.disabled = ed.disabled = no.disabled = false; ok.textContent = 'Try again'; res.textContent = String((e && e.message) || 'That did not go through') + '.'; res.style.color = '#b3261e'; }
+      };
+      ed.onclick = () => {
+        const args = argsOf(P); const form = el('div'); form.style.cssText = 'display:flex;flex-direction:column;gap:6px';
+        const inputs = {};
+        for (const [k, label] of (EDITABLE[P.tool] || [])) { form.appendChild(el('div', 'k', label)); const big = k === 'message' || k === 'body' || k === 'note'; const i = el(big ? 'textarea' : 'input'); i.value = args[k] == null ? '' : String(args[k]); i.setAttribute('data-k', k); inputs[k] = i; form.appendChild(i); }
+        const save = el('button', 'ok', 'Update card'); save.type = 'button'; save.style.cssText = 'border:0;border-radius:12px;padding:11px;font-weight:800;background:var(--accent,#f05a1a);color:#fff';
+        form.appendChild(save); acts.hidden = true; const bd = box.querySelector('.bd'); if (bd) bd.hidden = true; box.insertBefore(form, acts);
+        save.onclick = async () => {
+          for (const k in inputs) { const v = inputs[k].value.trim(); if (v) args[k] = v; else delete args[k]; }
+          save.disabled = true; save.textContent = 'Checking…';
+          try { const j = await post('/ask/propose', { tool: P.tool, args }); card(j, box); }
+          catch (e) { save.disabled = false; save.textContent = 'Update card'; res.textContent = String((e && e.message) || 'Could not update') + '.'; res.style.color = '#b3261e'; }
+        };
+      };
+      if (replace && replace.parentNode) replace.parentNode.replaceChild(box, replace); else $('askLog').appendChild(box);
+      $('askLog').scrollTop = $('askLog').scrollHeight; return box;
+    }
+    /* ---------- v95: lead-context mode (opened from the door sheet) ---------- */
+    function setLead(lead) {
+      S.lead = lead && lead.id ? { id: String(lead.id), label: String(lead.label || 'this house') } : null; S.turns = [];
+      const b = $('askLead'); if (!b) return; b.hidden = !S.lead; $('askLeadName').textContent = S.lead ? 'About: ' + S.lead.label : '';
+      if (S.lead) line('ask-a', 'Ask me about ' + S.lead.label + ', or tell me what to do (text, note, callback, stage, call).');
+    }
+    function houseButton() {
+      try {
+        const AA = (typeof A !== 'undefined') ? A : window.A; const sb = $('sheetBody'); if (!sb || !AA || !AA.sheetProp || sb.querySelector('.ask-house')) return;
+        const p = AA.sheetProp; const st = sb.querySelector('.stack'); if (!st || !p.id) return;
+        const b = el('button', 'ask-house', '✨ Ask AI about this house'); b.type = 'button';
+        b.onclick = e => { e.preventDefault(); e.stopPropagation(); build(); open({ id: p.id, label: [p.address, p.owner_name].filter(Boolean).join(' · ') }); };
+        st.appendChild(b);
+      } catch (e) {}
+    }
+    function watchSheet() { const sb = $('sheetBody'); if (!sb || sb.__askObs) return; sb.__askObs = new MutationObserver(houseButton); sb.__askObs.observe(sb, { childList: true }); houseButton(); }
+    /* ---------- v95: voice input (Web Speech, where the phone has it) ---------- */
+    function voiceSetup() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition; const mic = $('askMic'); if (!SR || !mic) return;
+      mic.hidden = false; let rec = null;
+      mic.onclick = () => {
+        if (rec) { try { rec.stop(); } catch (e) {} return; }
+        try { rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true; rec.maxAlternatives = 1; } catch (e) { rec = null; return; }
+        mic.classList.add('on');
+        rec.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; $('askIn').value = t; if (ev.results[ev.results.length - 1].isFinal) { const q = t; setTimeout(() => send(q), 150); } };
+        rec.onend = rec.onerror = () => { mic.classList.remove('on'); rec = null; };
+        try { rec.start(); } catch (e) { mic.classList.remove('on'); rec = null; }
+      };
     }
     function addTab() {
       const bar = $('tabbar'); if (!bar || $('tabAsk')) return;
@@ -3913,7 +4014,7 @@ window.CW_DECKS = [
       b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Ask AI';
       b.onclick = e => { e.stopPropagation(); e.preventDefault(); open(); }; bar.appendChild(b);
     }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addTab); else addTab();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { addTab(); watchSheet(); }); else { addTab(); watchSheet(); }
     window.DBAsk = { open, close, send };
   } catch (err) { console.warn('assistant failed to start (the rest of DoorBoss is unaffected):', err); }
 })();
@@ -4375,7 +4476,7 @@ window.CW_DECKS = [
     (() => {
       try {
         const AI_BASE = String(window.DOORBOSS_AI_BASE || 'https://doorboss-ai.178-156-248-248.sslip.io').replace(/\/$/, '');
-        const BUG_BUILD = 'v95';
+        const BUG_BUILD = 'v95';   /* v95 (12/15) sprint: video dock, UX polish, assistant actions, present flow */
         const tok = () => { try { return localStorage.getItem('doorboss.token') || ''; } catch (e) { return ''; } };
         function sendBug(note, cb) {
           const body = { note: String(note || '').slice(0, 4000), path: location.pathname, view: (typeof A !== 'undefined' && A && A.view) || '', build: BUG_BUILD,
