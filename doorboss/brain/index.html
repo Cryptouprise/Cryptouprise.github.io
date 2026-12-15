@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f05a1a">
+<title>DoorBoss Brain — Prototype</title>
+<link rel="stylesheet" href="brain.css">
+</head>
+<body>
+<div class="app">
+ <header class="top">
+  <a class="back" href="../index.prod.html" id="backDB" data-testid="back-doorboss">← DoorBoss</a>
+  <div class="logo">🧠</div>
+  <div><h1>Rep Brain</h1><small id="repName">Marcus T. · Elite Solar Recovery</small></div>
+  <div class="sp"></div>
+  <span class="proto" title="Everything is dry-run. Nothing is sent anywhere.">Prototype</span>
+  <a class="ib" href="admin.html" title="Admin (managers)" data-testid="admin-link">🛠</a>
+  <button class="ib" id="theme" title="Theme" aria-label="Toggle theme">◐</button>
+ </header>
+ <nav class="nav" aria-label="Brain sections"><div id="tabs">
+  <i class="pill" id="pill"></i>
+  <button data-tab="assistant" class="on"><span>💬</span>Assistant</button>
+  <button data-tab="day"><span>🗺️</span>My Day</button>
+  <button data-tab="tasks"><span>🗂️</span>Tasks</button>
+  <button data-tab="dispo"><span>🎯</span>Disposition</button>
+  <button data-tab="rec"><span>🎙️</span>Recorder</button>
+ </div></nav>
+ <main>
+  <!-- ASSISTANT -->
+  <section class="screen on" id="s-assistant">
+   <div class="h2">Hey Marcus 👋</div><p class="sub">Your AI brain. Talk or type — it plans, logs, and drafts. Anything that touches a homeowner waits for your tap.</p>
+   <div class="chips" id="sugg"></div>
+   <div class="chat" id="chat" aria-live="polite"></div>
+   <div class="composer">
+    <div class="wave" id="wave"></div>
+    <button class="mic" id="mic" aria-label="Hold to talk" data-testid="mic">🎤</button>
+    <div class="hint" id="micHint">Hold to talk · tap to toggle · <label><input type="checkbox" id="speak" checked style="width:auto"> talk back</label></div>
+    <form class="inrow" id="form"><input id="inp" placeholder="Ask your brain… e.g. “text support the map is slow”" autocomplete="off"><button class="btn pri" data-testid="send">Send</button></form>
+   </div>
+  </section>
+  <!-- DAY -->
+  <section class="screen" id="s-day">
+   <div class="h2">My Day · <span id="dayDate"></span></div><p class="sub">AI-built plan: appointments first, follow-ups that can be called, then doors you must knock.</p>
+   <div class="grid2">
+    <div class="col">
+     <div class="card ringwrap">
+      <div class="ring" id="ring1"></div>
+      <div class="col" style="flex:1">
+       <div class="row wrap"><div class="stat"><b id="stDoors">0</b><span>doors / 60</span></div><div class="stat"><b id="stAppts">0</b><span>appts / 3</span></div></div>
+       <div class="row wrap"><div class="stat"><b id="stFu">0</b><span>follow-ups due</span></div><div class="stat"><b style="color:var(--ok)">+18%</b><span>appts vs pre-Brain</span></div></div>
+      </div>
+     </div>
+     <div class="card"><b>🧠 Brain says</b><p class="sub" style="margin:6px 0 0">Knock Maple Ridge between 4–6 PM — 3 of your last 5 sits came from that hour. Call the 4 “has phone” follow-ups while driving (hands-free).</p>
+      <div class="row" style="margin-top:10px"><button class="btn sm" id="knock" data-testid="knock">+1 door knocked</button><button class="btn sm" id="replan">↻ Re-plan</button></div></div>
+    </div>
+    <div id="dayPlan"></div>
+   </div>
+  </section>
+  <!-- TASKS -->
+  <section class="screen" id="s-tasks">
+   <div class="row"><div><div class="h2">Tasks</div><p class="sub">Drag cards between lanes. 🧠 = created by assistant, 🎙️ = from a door recording.</p></div><div class="sp"></div><button class="btn sm pri" id="addTask">+ Task</button></div>
+   <div class="kb" id="kb"></div>
+  </section>
+  <!-- DISPO -->
+  <section class="screen" id="s-dispo">
+   <div class="h2">Disposition</div><p class="sub">One sheet replaces the old disposition area, notes, and client notes. It routes itself.</p>
+   <div class="split">
+    <div class="card">
+     <div class="row wrap">
+      <div style="flex:1;min-width:140px"><label class="l">Company</label><select id="dCo"><option>Elite Solar Recovery</option><option>Solar Freedom</option></select></div>
+      <div style="flex:1;min-width:140px"><label class="l">Rep</label><select id="dRep"><option>Marcus T.</option><option>Jordan P.</option><option>Alyssa K.</option></select></div>
+     </div>
+     <label class="l">Lead</label><select id="dLead"></select>
+     <label class="l">Outcome</label><div class="outs" id="outs"></div>
+     <label class="l">Notes (one place — synced to client notes)</label><textarea id="dNotes" rows="3" placeholder="What happened at the door?"></textarea>
+     <div class="row wrap"><div style="flex:1;min-width:140px"><label class="l">Next step</label><select id="dNext"></select></div><div style="flex:1;min-width:140px"><label class="l">When</label><input type="datetime-local" id="dWhen"></div></div>
+     <div class="card route" style="margin-top:14px;box-shadow:none" data-testid="routes-to"><div style="font-size:12px;color:var(--mut);font-weight:700;margin-bottom:8px">ROUTES TO</div><div class="flow" id="flow"></div><div class="dry" id="flowWhy"></div></div>
+     <div class="row wrap" style="margin-top:12px"><button class="btn pri" id="dSave" data-testid="dispo-save">Save disposition</button><button class="btn" id="dPortal" data-testid="open-portal">Open in intake portal ↗</button></div>
+    </div>
+    <div class="card"><div class="row"><b>Recent dispositions</b><div class="sp"></div></div>
+     <div class="chips" id="dFilt" style="margin-top:8px"></div>
+     <div class="list" id="dList"></div></div>
+   </div>
+  </section>
+  <!-- RECORDER -->
+  <section class="screen" id="s-rec"><div id="recBody"></div></section>
+ </main>
+</div>
+<div class="portal" id="portal" data-testid="portal"><div class="pp">
+ <div class="backbar"><button id="pBack" data-testid="portal-back">← Back to DoorBoss</button><div class="sp"></div><span style="font-size:12px;opacity:.9">Context kept: <span id="pCtx"></span></span></div>
+ <div class="pb" id="pBody"></div></div></div>
+<div class="toast" id="toast"></div>
+<script src="brain.js"></script>
+</body>
+</html>

@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DoorBoss Admin · Tech/Support desk & Lift — Prototype</title>
+<style>
+:root{--bg:#0b1020;--panel:#121a30;--panel2:#18223d;--line:#24304f;--tx:#e8ecf8;--mute:#8d99b8;--acc:#ffb020;--acc2:#5b8cff;--ok:#2fd08a;--warn:#ffb020;--bad:#ff5d6c;--vio:#a979ff;--r:14px}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1200px 600px at 80% -10%,#1d2a55 0,transparent 60%),var(--bg);color:var(--tx);overflow-x:hidden}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+nav.side{position:sticky;top:0;height:100vh;padding:18px 14px;border-right:1px solid var(--line);background:rgba(10,14,30,.7);backdrop-filter:blur(8px);display:flex;flex-direction:column;gap:6px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:16px;margin-bottom:4px}
+.logo{width:34px;height:34px;border-radius:10px;background:conic-gradient(from 200deg,var(--acc),#ff6b3d,var(--vio),var(--acc2),var(--acc));animation:spin 8s linear infinite;box-shadow:0 0 24px #ffb02055}
+@keyframes spin{to{filter:hue-rotate(360deg)}}
+.proto{font-size:10px;letter-spacing:.12em;text-transform:uppercase;background:#ffb02022;color:var(--acc);border:1px solid #ffb02055;border-radius:99px;padding:2px 8px;display:inline-block}
+.links{display:flex;gap:6px;margin:8px 0 12px;flex-wrap:wrap}
+.links a{font-size:12px;text-decoration:none;padding:6px 10px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);min-height:32px;display:inline-flex;align-items:center}
+.links a:hover{border-color:var(--acc)}
+.nv{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:11px;color:var(--mute);text-align:left;position:relative;transition:.2s;min-height:44px}
+.nv:hover{background:var(--panel);color:var(--tx)}
+.nv.on{background:linear-gradient(90deg,#ffb02026,transparent);color:var(--tx)}
+.nv.on:before{content:"";position:absolute;left:-14px;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--acc)}
+.nv .ct{margin-left:auto;font-size:11px;background:var(--bad);color:#fff;border-radius:99px;padding:1px 7px}
+.side .foot{margin-top:auto;font-size:11px;color:var(--mute)}
+main{padding:22px 28px 60px;min-width:0}
+.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}
+.top h1{margin:0;font-size:22px}
+.top .sub{color:var(--mute);font-size:13px}
+.top .sp{flex:1}
+.pill{padding:6px 12px;border-radius:99px;background:var(--panel2);border:1px solid var(--line);font-size:12px}
+.dry{background:#5b8cff22;border-color:#5b8cff66;color:#b9ccff}
+section.view{display:none;animation:rise .45s cubic-bezier(.2,.8,.2,1)}
+section.view.on{display:block}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.card{background:linear-gradient(180deg,var(--panel),#0f1630);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:0 10px 30px #0006}
+.card h3{margin:0 0 10px;font-size:14px;display:flex;align-items:center;gap:8px}
+.card h3 small{color:var(--mute);font-weight:400}
+.grid{display:grid;gap:14px}
+.g-desk{grid-template-columns:1fr 340px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+select,input,textarea{background:var(--panel2);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;min-height:38px}
+textarea{width:100%;min-height:80px;resize:vertical}
+.tk{display:grid;grid-template-columns:54px 1fr auto;gap:12px;align-items:center;padding:12px;border-radius:12px;border:1px solid transparent;transition:.2s;cursor:pointer;animation:rise .4s both}
+.tk:hover{background:var(--panel2);border-color:var(--line);transform:translateX(2px)}
+.votes{text-align:center;border-radius:10px;background:#ffffff08;padding:6px 0}
+.votes b{display:block;font-size:18px}.votes span{font-size:10px;color:var(--mute)}
+.tk .t{font-weight:600}.tk .m{font-size:12px;color:var(--mute);margin-top:2px}
+.tk .ai{font-size:12px;color:#c9b6ff;margin-top:4px}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);margin-right:4px;white-space:nowrap}
+.s-New{background:#5b8cff22;color:#9fb8ff}.s-Triaged{background:#a979ff22;color:#cbb3ff}.s-In{background:#ffb02022;color:#ffcf73}.s-Fixed{background:#2fd08a22;color:#7ff0bd}
+.sev-High{color:var(--bad)}.sev-Med{color:var(--warn)}.sev-Low{color:var(--mute)}
+.digest li{margin:6px 0}
+.bar{height:8px;border-radius:9px;background:#ffffff10;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),#ff6b3d);transition:width 1s cubic-bezier(.2,.8,.2,1)}
+.drawer{position:fixed;top:0;right:0;height:100%;width:min(520px,100%);background:#0e1530;border-left:1px solid var(--line);transform:translateX(105%);transition:transform .38s cubic-bezier(.2,.8,.2,1);z-index:50;display:flex;flex-direction:column;box-shadow:-20px 0 60px #000a}
+.drawer.on{transform:none}
+.scrim{position:fixed;inset:0;background:#0008;opacity:0;pointer-events:none;transition:.3s;z-index:40}
+.scrim.on{opacity:1;pointer-events:auto}
+.dh{padding:16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:flex-start}
+.db{padding:16px;overflow:auto;flex:1}
+.x{margin-left:auto;width:40px;height:40px;border-radius:10px;background:var(--panel2);font-size:18px}
+.msg{max-width:85%;padding:9px 12px;border-radius:14px;margin:8px 0;animation:rise .3s both}
+.msg.rep{background:var(--panel2);border-bottom-left-radius:4px}
+.msg.bot{background:#a979ff26;margin-left:auto;border-bottom-right-radius:4px}
+.msg.us{background:#2fd08a22;margin-left:auto;border-bottom-right-radius:4px}
+.msg small{display:block;color:var(--mute);font-size:11px}
+.btn{padding:10px 14px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);min-height:44px;transition:.15s;font-weight:600}
+.btn:hover{border-color:var(--acc)}
+.btn.pri{background:linear-gradient(135deg,var(--acc),#ff7a2f);color:#1a1200;border:0}
+.btn.pri:active,.btn:active{transform:scale(.97)}
+.btn.sm{padding:6px 10px;min-height:36px;font-size:12px}
+.phone{margin-top:14px;border:1px solid var(--line);border-radius:22px;padding:12px;background:#070b18;max-width:330px}
+.phone .hd{font-size:12px;color:var(--mute);display:flex;gap:6px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok);display:inline-block}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:14px}
+.kpi .v{font-size:26px;font-weight:800;letter-spacing:-.02em}
+.kpi .l{font-size:12px;color:var(--mute)}
+.kpi .d{font-size:12px;font-weight:700}
+.up{color:var(--ok)}.dn{color:var(--bad)}
+.g-met{grid-template-columns:1.4fr 1fr}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:500;font-size:12px;cursor:pointer}
+tbody tr{animation:rise .4s both}
+tbody tr:hover{background:#ffffff06}
+.tw{overflow-x:auto}
+svg text{fill:var(--mute);font-size:11px}
+.draw{stroke-dasharray:1200;stroke-dashoffset:1200;animation:dr 1.4s ease forwards}
+@keyframes dr{to{stroke-dashoffset:0}}
+.grow{transform-origin:bottom;transform-box:fill-box;animation:gr .9s cubic-bezier(.2,.8,.2,1) both}
+@keyframes gr{from{transform:scaleY(0)}}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--mute);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.score{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.score div{background:var(--panel2);border-radius:12px;padding:10px}
+.score b{font-size:20px}
+.grade{font-size:44px;font-weight:900;background:linear-gradient(135deg,var(--ok),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.col h4{margin:0 0 10px;display:flex;align-items:center;gap:8px;font-size:13px}
+.fu{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;animation:rise .4s both;transition:.25s}
+.fu.gone{opacity:0;transform:scale(.95);height:0;padding:0;margin:0;overflow:hidden;border:0}
+.ladder{display:flex;gap:4px;margin:10px 0}
+.ladder span{flex:1;font-size:10px;text-align:center;padding:5px 2px;border-radius:7px;background:#ffffff08;color:var(--mute);position:relative}
+.ladder span.done{background:#2fd08a22;color:#7ff0bd}
+.ladder span.now{background:#ffb02033;color:#ffd27a;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 4px #ffb02022}}
+.draft{font-size:12px;background:#a979ff1a;border-left:3px solid var(--vio);padding:8px;border-radius:8px;margin:8px 0}
+.route{display:grid;grid-template-columns:1fr 60px 1fr;gap:6px;align-items:center;margin:8px 0}
+.dispo,.pipe{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:9px 12px;font-weight:600}
+.flow{height:2px;background:linear-gradient(90deg,var(--acc2),var(--acc));position:relative;overflow:hidden}
+.flow:after{content:"";position:absolute;top:-3px;left:-20%;width:20%;height:8px;border-radius:8px;background:#fff;filter:blur(3px);animation:fl 1.8s linear infinite}
+@keyframes fl{to{left:110%}}
+.pipe select{width:100%;margin-top:4px}
+.ptag{font-size:11px;color:var(--mute);font-weight:400}
+.toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,120px);background:#1b2547;border:1px solid var(--line);padding:12px 16px;border-radius:12px;z-index:90;transition:.35s cubic-bezier(.2,.8,.2,1);max-width:92vw;opacity:0;visibility:hidden}
+.toast.on{transform:translate(-50%,0);opacity:1;visibility:visible}
+.mtab{display:none}
+@media (max-width:900px){
+ .app{grid-template-columns:1fr}
+ nav.side{position:sticky;top:0;height:auto;z-index:30;flex-direction:row;overflow-x:auto;padding:10px;gap:4px;align-items:center}
+ nav.side .brand span:not(.logo),.side .foot,.side .proto{display:none}
+ .links{margin:0;flex-wrap:nowrap}.links a{white-space:nowrap;padding:6px 8px}
+ .nv{white-space:nowrap;padding:8px 10px}
+ .nv.on:before{display:none}
+ main{padding:14px 12px 60px}
+ .g-desk,.g-met,.cols{grid-template-columns:1fr}
+ .kpis{grid-template-columns:repeat(2,1fr)}
+ .tk{grid-template-columns:46px 1fr}
+ .tk .st{grid-column:2}
+ .route{grid-template-columns:1fr;gap:0;margin:12px 0}.route .flow{width:2px;height:14px;margin-left:24px}.dispo select,.pipe select{width:100%}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.draw{stroke-dashoffset:0}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side" aria-label="Admin sections">
+  <div class="brand"><span class="logo"></span><span>DoorBoss Admin<br><span class="proto">Prototype · dry-run</span></span></div>
+  <div class="links"><a href="../" id="backDB">← Back to DoorBoss</a><a href="./" id="repBrain">🧠 Rep Brain</a></div>
+  <button class="nv on" data-v="desk">🛟 <span>Support desk</span><span class="ct" id="newCt">0</span></button>
+  <button class="nv" data-v="metrics">📈 <span>Metrics / Lift</span></button>
+  <button class="nv" data-v="baby">⏰ <span>Follow-up babysitter</span><span class="ct" id="odCt">0</span></button>
+  <button class="nv" data-v="routes">🔀 <span>Pipelines & routing</span></button>
+  <div class="foot">Stubbed data. Nothing here sends texts, writes to GHL, or calls Supabase.</div>
+</nav>
+<main>
+  <div class="top"><div><h1 id="ttl">Tech / Support desk</h1><div class="sub" id="sbt">Everything reps tell their assistant, triaged by the AI desk</div></div><div class="sp"></div>
+    <span class="pill dry">DRY-RUN · no network</span>
+    <select id="gCo" aria-label="Company"><option value="">All companies</option></select>
+  </div>
+
+  <!-- 1 Support desk -->
+  <section class="view on" id="v-desk">
+    <div class="grid g-desk">
+      <div class="card">
+        <div class="filters">
+          <select id="fRep" aria-label="Rep"><option value="">All reps</option></select>
+          <select id="fSt" aria-label="Status"><option value="">All statuses</option><option>New</option><option>Triaged</option><option>In progress</option><option>Fixed</option></select>
+          <select id="fArea" aria-label="App area"><option value="">All areas</option></select>
+          <select id="fKind" aria-label="Type"><option value="">Tickets + suggestions + requests</option><option>Ticket</option><option>Suggestion</option><option>Request</option></select>
+        </div>
+        <div id="tkList"></div>
+      </div>
+      <div class="grid" style="align-content:start">
+        <div class="card digest" id="digest">
+          <h3>🤖 AI daily digest <small>Tue Dec 15 · 6:00 AM</small></h3>
+          <div style="font-size:13px">The main agent reviewed <b id="dgN">23</b> items today. Top 3 themes:</div>
+          <ol id="themes" style="padding-left:18px;margin:8px 0"></ol>
+          <div style="font-size:12px;color:var(--mute)">Recommended: ship the GPS-pin fix first. 3 reps have already been told “we're on it”.</div>
+        </div>
+        <div class="card">
+          <h3>📊 Status</h3>
+          <div id="stBars"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 Metrics -->
+  <section class="view" id="v-metrics">
+    <div class="filters">
+      <select id="mRange" aria-label="Date range"><option value="4">Last 4 weeks</option><option value="8">Last 8 weeks</option><option value="12" selected>Last 12 weeks</option></select>
+      <select id="mRep" aria-label="Rep filter"><option value="">All reps</option></select>
+      <select id="mGroup" aria-label="Group"><option value="">All reps (everyone has the Brain)</option></select>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid g-met">
+      <div class="card"><h3>Appointments set / week <small>before vs after Brain rollout (wk 5) · dashed = reps' own pre-Brain baseline (nightly snapshots)</small></h3><div id="lineChart"></div>
+        <div class="legend"><span><i style="background:var(--acc)"></i>Assistant reps</span><span><i style="background:var(--acc2)"></i>Own pre-Brain baseline</span><span><i style="background:#ffffff30"></i>Rollout</span></div></div>
+      <div class="card" id="scorecard"></div>
+      <div class="card"><h3>Follow-ups due vs done <small>on-time · late · missed, per week</small></h3><div id="fuChart"></div>
+        <div class="legend"><span><i style="background:var(--ok)"></i>On time</span><span><i style="background:var(--warn)"></i>Late</span><span><i style="background:var(--bad)"></i>Missed</span></div></div>
+      <div class="card"><h3>Before → after <small>each rep vs their own pre-Brain baseline (nightly snapshots), lift</small></h3><div id="liftChart"></div></div>
+    </div>
+    <div class="card" style="margin-top:14px"><h3>Per-rep <small>click a header to sort</small></h3><div class="tw"><table id="repTbl"></table></div></div>
+  </section>
+
+  <!-- 3 Babysitter -->
+  <section class="view" id="v-baby">
+    <div class="card" style="margin-bottom:14px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <div><b>Timing ladder</b> <span style="color:var(--mute);font-size:12px">— the babysitter never steps on a rep: it nudges first, waits out the rep's grace window, then drafts a homeowner text that waits on <b>Chase's approval</b> (nothing sends until Chase taps Approve &amp; send), then escalates.</span></div>
+      <div class="ladder" style="flex:1;min-width:300px"><span>① Nudge rep</span><span>② Rep grace 2h</span><span>③ AI drafts text</span><span>④ Escalate to AI desk</span></div>
+    </div>
+    <div class="card" id="chaseQ" data-testid="chase-queue" style="margin-bottom:14px"></div>
+    <div class="cols">
+      <div class="col"><h4>🔥 Overdue <span class="tag" id="cOd"></span></h4><div id="bOd"></div></div>
+      <div class="col"><h4>📅 Due today <span class="tag" id="cDt"></span></h4><div id="bDt"></div></div>
+      <div class="col"><h4>⚠️ At risk <span class="tag" id="cAr"></span></h4><div id="bAr"></div></div>
+    </div>
+  </section>
+
+  <!-- 4 Routing -->
+  <section class="view" id="v-routes">
+    <div class="filters"><select id="rCo" aria-label="Routing company"></select><button class="btn sm" id="addRule">+ Add rule</button><button class="btn sm pri" id="saveRules">Save rules (dry-run)</button></div>
+    <div class="grid g-met">
+      <div class="card"><h3>Disposition → pipeline <small>one unified disposition, routed by company</small></h3><div id="routes"></div></div>
+      <div class="card"><h3>Pipelines</h3><div id="pipes"></div><div style="font-size:12px;color:var(--mute);margin-top:10px">Edits stay in this browser tab. Real rules would live in the dispositions table + ghl_pipeline_map.json and require Chase's approval.</div></div>
+    </div>
+  </section>
+</main>
+</div>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Ticket detail"><div class="dh" id="dHead"></div><div class="db" id="dBody"></div></aside>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COS=['Solar Freedom','Elite Solar Recovery','Sunpath Partners'];
+const REPS_RAW=[['Marcus T.','Solar Freedom','A'],['Jess R.','Solar Freedom','A'],['Dante W.','Solar Freedom','H'],['Priya K.','Elite Solar Recovery','A'],['Tyler B.','Elite Solar Recovery','H'],['Ana G.','Elite Solar Recovery','A'],['Cole M.','Sunpath Partners','A'],['Nia S.','Sunpath Partners','H']];
+const REPS=REPS_RAW.map(r=>[r[0],r[1],'A']); // no holdout: every rep has the Brain
+const AREAS=['Map & pins','Disposition','Assistant','Intake portal','Door recorder','Follow-ups','Login'];
+let TK=[
+ {id:101,kind:'Ticket',t:'Pin drops 2 houses off when GPS is weak',rep:'Marcus T.',co:'Solar Freedom',area:'Map & pins',sev:'High',votes:12,st:'New',ai:'Weak-GPS fixes are accepted as-is; snap to parcel centroid when accuracy > 25 m.',conv:[['rep','Pin keeps landing on the neighbor\'s house again. 3rd time today.'],['bot','Got it — want me to send this to the tech desk with your last 3 pins attached?'],['rep','yes please'],['bot','Sent ✅ 11 other reps reported the same thing this week.']]},
+ {id:102,kind:'Suggestion',t:'One button: "Not home, come back 5pm"',rep:'Jess R.',co:'Solar Freedom',area:'Disposition',sev:'Med',votes:9,st:'Triaged',ai:'Wants quick-revisit dispositions with a time; maps to Follow-up pipeline.',conv:[['rep','Would love a quick not-home + revisit time button'],['bot','Logged as a suggestion. Should the revisit land in your task list too?'],['rep','yeah both']]},
+ {id:103,kind:'Ticket',t:'Back from intake portal lands on blank map',rep:'Priya K.',co:'Elite Solar Recovery',area:'Intake portal',sev:'High',votes:7,st:'In progress',ai:'Return URL drops the lead id; DoorBoss reloads with no selection.',conv:[['rep','After I sent the contract and hit back, I lost the house I was on'],['bot','Sorry about that. I\'ve flagged it as high — you were on 4412 Elm, want me to reopen it?'],['rep','yes'],['us','Dev: return link fix in review (v96).']]},
+ {id:104,kind:'Request',t:'Let assistant read back tomorrow\'s appts',rep:'Cole M.',co:'Sunpath Partners',area:'Assistant',sev:'Low',votes:5,st:'New',ai:'Voice day-plan read-out; overlaps with Rep Brain day plan.',conv:[['rep','Can you just read me my appointments in the morning?'],['bot','Love that. Sending it to the team as a request.']]},
+ {id:105,kind:'Ticket',t:'Recorder consent prompt too long',rep:'Ana G.',co:'Elite Solar Recovery',area:'Door recorder',sev:'Med',votes:4,st:'Fixed',ai:'Shortened to "Can I record? It\'s just a note taker."',conv:[['rep','Homeowners zone out on the consent text'],['us','Shortened it. Shipping today.'],['bot','We fixed that ✅ — consent is one line now.']]},
+ {id:106,kind:'Ticket',t:'Follow-up reminder fired twice',rep:'Tyler B.',co:'Elite Solar Recovery',area:'Follow-ups',sev:'Med',votes:3,st:'Triaged',ai:'Babysitter + GHL workflow both nudged; dedupe on contact+due time.',conv:[['rep','Got two reminders for the same lady'],['bot','Thanks — that\'s the babysitter double-firing, logging it.']]},
+ {id:107,kind:'Suggestion',t:'Show which leads have a phone on the day plan',rep:'Dante W.',co:'Solar Freedom',area:'Assistant',sev:'Low',votes:8,st:'In progress',ai:'Phone/no-phone split in day plan so reps call before walking.',conv:[['rep','I wanna know who I can just call vs who I need to knock'],['bot','Great idea, the team is building it into the day plan.']]},
+ {id:108,kind:'Ticket',t:'Login loop after password change',rep:'Nia S.',co:'Sunpath Partners',area:'Login',sev:'High',votes:2,st:'New',ai:'Stale session token cached; force refresh on 401.',conv:[['rep','App keeps kicking me back to login'],['bot','Escalating to support now. Try the “Sign out everywhere” button meanwhile.']]},
+ {id:109,kind:'Request',t:'Approve contract voids from the assistant',rep:'Priya K.',co:'Elite Solar Recovery',area:'Intake portal',sev:'Med',votes:6,st:'Triaged',ai:'Approve-first void via portal; needs audit log.',conv:[['rep','Can the AI void the old contract when I resend?'],['bot','I can prepare it for your approval once the team turns that on.']]}
+];
+// populate filters
+const opt=(sel,arr)=>arr.forEach(v=>{const o=document.createElement('option');o.textContent=v;o.value=v;sel.appendChild(o)});
+opt($('#gCo'),COS);opt($('#fRep'),REPS.map(r=>r[0]));opt($('#fArea'),AREAS);opt($('#mRep'),REPS.map(r=>r[0]));opt($('#rCo'),COS);
+function toast(h){const t=$('#toast');t.innerHTML=h;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),2600)}
+// nav
+const TITLES={desk:['Tech / Support desk','Everything reps tell their assistant, triaged by the AI desk'],metrics:['Metrics / Lift','Is the assistant producing more appointments, follow-ups and closes? Each rep measured against their own pre-Brain baseline (nightly snapshots)'],baby:['Follow-up babysitter','Live board — collected follow-ups that must actually happen'],routes:['Pipelines & routing','Unified disposition → right pipeline, per company']};
+function go(v){$('#toast').classList.remove('on');$$('.nv').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$$('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));$('#ttl').textContent=TITLES[v][0];$('#sbt').textContent=TITLES[v][1];if(v==='metrics')renderMetrics();if(location.hash!=='#'+v)history.replaceState(null,'','#'+v)}
+$$('.nv').forEach(b=>b.onclick=()=>go(b.dataset.v));
+// ---- desk
+const stCls=s=>'s-'+s.split(' ')[0];
+function renderDesk(){
+  const co=$('#gCo').value,rep=$('#fRep').value,st=$('#fSt').value,ar=$('#fArea').value,k=$('#fKind').value;
+  const L=TK.filter(x=>(!co||x.co===co)&&(!rep||x.rep===rep)&&(!st||x.st===st)&&(!ar||x.area===ar)&&(!k||x.kind===k)).sort((a,b)=>b.votes-a.votes);
+  $('#tkList').innerHTML=L.length?L.map((x,i)=>`<div class="tk" data-id="${x.id}" style="animation-delay:${i*40}ms" tabindex="0" role="button">
+   <div class="votes"><b>${x.votes}</b><span>reps</span></div>
+   <div><div class="t">${esc(x.t)}</div><div class="m"><span class="tag">${x.kind}</span><span class="tag">${esc(x.area)}</span>${esc(x.rep)} · ${esc(x.co)} · <span class="sev-${x.sev}">● ${x.sev}</span></div>
+   <div class="ai">✨ ${esc(x.ai)}</div><div class="m">“${x.votes} rep${x.votes>1?'s':''} said this”</div></div>
+   <div class="st"><span class="tag ${stCls(x.st)}">${x.st}</span><span class="tag" data-testid="assignee">👤 Assignee: Chase</span></div></div>`).join(''):'<div style="color:var(--mute);padding:20px">No items match these filters.</div>';
+  $$('.tk').forEach(e=>{e.onclick=()=>openTk(+e.dataset.id);e.onkeydown=ev=>{if(ev.key==='Enter')openTk(+e.dataset.id)}});
+  $('#newCt').textContent=TK.filter(x=>x.st==='New').length;
+  const S=['New','Triaged','In progress','Fixed'];
+  $('#stBars').innerHTML=S.map(s=>{const n=TK.filter(x=>x.st===s).length;return `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px"><span>${s}</span><b>${n}</b></div><div class="bar"><i data-w="${n/TK.length*100}"></i></div>`}).join('');
+  requestAnimationFrame(()=>$$('#stBars i').forEach(i=>i.style.width=i.dataset.w+'%'));
+  const th=[['GPS pins land on the wrong house',12+8,'Map & pins'],['Losing place when returning from intake',7+6,'Intake portal'],['Faster dispositions + revisit times',9+5,'Disposition']];
+  $('#themes').innerHTML=th.map(t=>`<li><b>${t[0]}</b> <span style="color:var(--mute);font-size:12px">${t[1]} mentions · ${t[2]}</span></li>`).join('');
+}
+['#gCo','#fRep','#fSt','#fArea','#fKind'].forEach(s=>$(s).addEventListener('change',()=>{renderDesk();if(s==='#gCo'){renderBaby();if($('#v-metrics').classList.contains('on'))renderMetrics()}}));
+let cur=null;
+function openTk(id){
+  cur=TK.find(x=>x.id===id);const x=cur;
+  $('#dHead').innerHTML=`<div><div style="font-size:12px;color:var(--mute)">#${x.id} · ${x.kind} · ${esc(x.area)}</div><div style="font-weight:700;font-size:16px">${esc(x.t)}</div><div style="margin-top:6px"><span class="tag ${stCls(x.st)}">${x.st}</span><span class="tag" data-testid="assignee">👤 Assignee: Chase</span><span class="tag sev-${x.sev}">${x.sev}</span><span class="tag">👥 ${x.votes} reps</span></div></div><button class="x" id="dClose" aria-label="Close">×</button>`;
+  $('#dBody').innerHTML=`<div class="card" style="padding:12px"><b>AI summary</b><div style="font-size:13px;color:#d6c8ff;margin-top:4px">${esc(x.ai)}</div></div>
+   <h4 style="margin:16px 0 4px">Conversation with ${esc(x.rep)}'s assistant <small style="color:var(--mute)">${esc(x.co)}</small></h4>
+   <div id="conv">${x.conv.map(c=>`<div class="msg ${c[0]}"><small>${c[0]==='rep'?esc(x.rep):c[0]==='bot'?'Assistant':'Support (Chase)'}</small>${esc(c[1])}</div>`).join('')}</div>
+   <div style="display:flex;gap:8px;margin:14px 0 8px;align-items:center;flex-wrap:wrap"><label style="font-size:12px;color:var(--mute)">Status</label><select id="dSt">${['New','Triaged','In progress','Fixed'].map(s=>`<option ${s===x.st?'selected':''}>${s}</option>`).join('')}</select>
+   <button class="btn sm" id="aiDraft">✨ AI draft reply</button></div>
+   <textarea id="reply" placeholder="Reply to ${esc(x.rep)} (and the ${x.votes-1} other reps who said this)…"></textarea>
+   <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mute);margin:8px 0"><input type="checkbox" id="allReps" checked style="min-height:auto"> Also send to all ${x.votes} reps who reported it</label>
+   <button class="btn pri" id="sendRep" style="width:100%">Send to rep's assistant (dry-run)</button>
+   <div id="preview"></div>`;
+  $('#drawer').classList.add('on');$('#scrim').classList.add('on');
+  $('#dClose').onclick=closeD;
+  $('#dSt').onchange=e=>{x.st=e.target.value;renderDesk();openTk(x.id);toast('Status → <b>'+esc(x.st)+'</b> (local only)')};
+  $('#aiDraft').onclick=()=>{$('#reply').value=x.st==='Fixed'?`We fixed that ✅ ${x.t.toLowerCase()} — update DoorBoss and you're set. Thanks for flagging it!`:`Thanks ${x.rep.split(' ')[0]} — we're on it. ${x.votes} reps hit this too; I'll tell you the moment it's fixed.`};
+  $('#sendRep').onclick=()=>{
+    const r=$('#reply').value.trim()||`We fixed that ✅ — thanks for flagging "${x.t}".`;
+    x.conv.push(['us',r]);
+    const n=$('#allReps').checked?x.votes:1;
+    $('#preview').innerHTML=`<div class="phone"><div class="hd"><span class="dot"></span> ${esc(x.rep)}'s DoorBoss assistant · preview</div>
+      <div class="msg bot" style="margin-left:0;max-width:100%"><small>Assistant · just now</small>Heads up from the DoorBoss team about the thing you reported (“${esc(x.t)}”):<br><br><b>${esc(r)}</b></div>
+      <div style="display:flex;gap:6px"><button class="btn sm">👍 Thanks</button><button class="btn sm">Still broken</button></div></div>
+      <div style="font-size:12px;color:var(--mute);margin-top:8px">DRY-RUN — would queue for ${n} rep assistant${n>1?'s':''}. Nothing was sent.</div>`;
+    $('#conv').insertAdjacentHTML('beforeend',`<div class="msg us"><small>Support (Chase) · dry-run</small>${esc(r)}</div>`);
+    toast(`📨 Dry-run: Chase's reply queued back to ${esc(x.rep)}'s assistant${n>1?' (+'+(n-1)+' more)':''}`);
+  };
+}
+function closeD(){$('#drawer').classList.remove('on');$('#scrim').classList.remove('on')}
+$('#scrim').onclick=closeD;document.addEventListener('keydown',e=>{if(e.key==='Escape')closeD()});
+// ---- metrics (seeded deterministic)
+let seed=7;const rnd=()=>(seed=(seed*9301+49297)%233280)/233280;
+const WEEKS=12,ROLL=5;
+const REPDATA=REPS.map(([n,co,g])=>{const base=10+rnd()*8;return{n,co,g,wk:Array.from({length:WEEKS},(_,w)=>{const lift=g==='A'&&w>=ROLL?1.28+rnd()*.12:1+rnd()*.06;const doors=Math.round((150+rnd()*40)*(g==='A'&&w>=ROLL?1.05:1));const appts=Math.round(base*lift*.6);return{doors,contacts:Math.round(doors*(.34+rnd()*.06)),set:appts,held:Math.round(appts*(g==='A'&&w>=ROLL?.78:.66)),due:14+Math.round(rnd()*6),ontime:0,late:0,missed:0,close:0,stfu:0,use:g==='A'&&w>=ROLL?Math.round(20+rnd()*30):0}}).map((d,w)=>{const rate=g==='A'&&w>=ROLL?.82:.58;d.ontime=Math.round(d.due*rate);d.late=Math.round((d.due-d.ontime)*.6);d.missed=d.due-d.ontime-d.late;d.close=Math.round(d.held*(g==='A'&&w>=ROLL?.31:.24));d.stfu=g==='A'&&w>=ROLL?1.2+rnd():3.5+rnd()*2;return d})}});
+function sel(){const co=$('#gCo').value,rep=$('#mRep').value,gp=$('#mGroup').value;return REPDATA.filter(r=>(!co||r.co===co)&&(!rep||r.n===rep)&&(!gp||r.g===gp))}
+const sum=(rs,k,ws)=>rs.reduce((a,r)=>a+ws.reduce((b,w)=>b+r.wk[w][k],0),0);
+const avg=(rs,k,ws)=>{const n=rs.length*ws.length;return n?sum(rs,k,ws)/n:0};
+function svgLine(rs,range){
+  const W=640,H=220,P=30,ws=[...Array(WEEKS).keys()].slice(WEEKS-range);
+  const grp=g=>ws.map(w=>{const rr=rs.filter(r=>r.g===g);return rr.length?rr.reduce((a,r)=>a+r.wk[w].set,0)/rr.length:null});
+  const A=grp('A');const _bl=rs.length?rs.reduce((a,r)=>a+[...Array(ROLL).keys()].reduce((b,w)=>b+r.wk[w].set,0)/ROLL,0)/rs.length:null;const Hd=A.map(()=>_bl);const all=[...A,...Hd].filter(v=>v!=null);const mx=Math.max(1,...all)*1.15;
+  const x=i=>P+i*(W-P*2)/Math.max(1,ws.length-1),y=v=>H-P-(v/mx)*(H-P*2);
+  const path=arr=>arr.map((v,i)=>v==null?'':`${i?'L':'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const ri=ws.indexOf(ROLL);
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Appointments per week chart">`;
+  for(let g=0;g<=4;g++){const yy=P+g*(H-P*2)/4;s+=`<line x1="${P}" x2="${W-P}" y1="${yy}" y2="${yy}" stroke="#ffffff10"/><text x="4" y="${yy+4}">${Math.round(mx*(1-g/4))}</text>`}
+  if(ri>=0)s+=`<rect x="${x(ri)}" y="${P}" width="${W-P-x(ri)}" height="${H-P*2}" fill="#ffb02008"/><line x1="${x(ri)}" x2="${x(ri)}" y1="${P}" y2="${H-P}" stroke="#ffffff40" stroke-dasharray="4 4"/><text x="${x(ri)+6}" y="${P+12}" style="fill:#ffd27a">Brain rollout</text>`;
+  ws.forEach((w,i)=>{if(i%2===0||ws.length<=6)s+=`<text x="${x(i)-10}" y="${H-8}">W${w+1}</text>`});
+  if(A.some(v=>v!=null)){s+=`<path class="draw" d="${path(A)}" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linecap="round"/>`;A.forEach((v,i)=>{if(v!=null)s+=`<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="var(--acc)"><title>W${ws[i]+1}: ${v.toFixed(1)} appts/rep</title></circle>`})}
+  if(Hd.some(v=>v!=null))s+=`<path class="draw" d="${path(Hd)}" fill="none" stroke="var(--acc2)" stroke-width="2.5" stroke-dasharray="6 5" style="animation-delay:.3s"/>`;
+  return s+'</svg>';
+}
+function svgFu(rs,range){
+  const W=640,H=200,P=28,ws=[...Array(WEEKS).keys()].slice(WEEKS-range);
+  const d=ws.map(w=>['ontime','late','missed'].map(k=>rs.reduce((a,r)=>a+r.wk[w][k],0)));
+  const mx=Math.max(1,...d.map(a=>a[0]+a[1]+a[2]));const bw=(W-P*2)/ws.length*.62;
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Follow-ups chart">`;
+  d.forEach((a,i)=>{let yb=H-P;const cx=P+(i+.5)*(W-P*2)/ws.length;['var(--ok)','var(--warn)','var(--bad)'].forEach((c,j)=>{const h=a[j]/mx*(H-P*2);yb-=h;s+=`<rect class="grow" style="animation-delay:${i*50}ms" x="${cx-bw/2}" y="${yb}" width="${bw}" height="${h}" rx="3" fill="${c}"><title>W${ws[i]+1}: ${a[j]} ${['on time','late','missed'][j]}</title></rect>`});s+=`<text x="${cx-10}" y="${H-8}">W${ws[i]+1}</text>`});
+  return s+'</svg>';
+}
+function svgLift(rs){
+  const pre=[...Array(ROLL).keys()],post=[...Array(WEEKS-ROLL).keys()].map(i=>i+ROLL);
+  const M=[['Appts set','set'],['Appts held','held'],['F/U on time','ontime'],['Closes','close']];
+  const rows=M.map(([l,k])=>{const f=g=>{const rr=rs.filter(r=>r.g===g);if(!rr.length)return null;const a=avg(rr,k,pre),b=avg(rr,k,post);return a?(b-a)/a*100:0};return[l,f('A'),f('H')]});
+  const W=420,rowH=44,H=rows.length*rowH+20,X0=110,mx=60;
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Lift chart">`;
+  rows.forEach(([l,a,h],i)=>{const y=10+i*rowH;s+=`<text x="0" y="${y+18}" style="fill:var(--tx)">${l}</text>`;
+    [[a,'var(--acc)',0],[h,'var(--acc2)',16]].forEach(([v,c,o])=>{if(v==null)return;const w=Math.max(2,Math.min(1,Math.abs(v)/mx)*(W-X0-60));s+=`<rect class="grow" style="transform-origin:left;animation-name:gx;animation-delay:${i*80}ms" x="${X0}" y="${y+o+4}" width="${w}" height="12" rx="6" fill="${c}"/><text x="${X0+w+6}" y="${y+o+14}" style="fill:${c};font-weight:700">${Math.round(v)===0?'±0':(v>0?'+':'')+v.toFixed(0)}%</text>`})});
+  return s+'</svg><style>@keyframes gx{from{transform:scaleX(0)}}</style><div class="legend"><span><i style="background:var(--acc)"></i>Lift vs own pre-Brain baseline</span></div>';
+}
+function countUp(){$$('[data-to]').forEach(el=>{const to=+el.dataset.to,dec=+(el.dataset.dec||0),suf=el.dataset.suf||'';const t0=performance.now();const f=t=>{const p=Math.min(1,(t-t0)/900),e=1-Math.pow(1-p,3);el.textContent=(to*e).toFixed(dec)+suf;if(p<1)requestAnimationFrame(f)};requestAnimationFrame(f)})}
+let sortK='set',sortD=-1;
+function renderMetrics(){
+  const rs=sel(),range=+$('#mRange').value,ws=[...Array(WEEKS).keys()].slice(WEEKS-range),last=[WEEKS-1],prev=[WEEKS-2];
+  const k=(l,key,dec,suf,mode)=>{const v=mode==='rate'?(sum(rs,'close',ws)/Math.max(1,sum(rs,'held',ws))*100):mode==='fu'?(sum(rs,'ontime',ws)/Math.max(1,sum(rs,'due',ws))*100):mode==='stfu'?avg(rs,'stfu',ws):sum(rs,key,ws);
+    const a=mode?null:sum(rs,key,last),b=mode?null:sum(rs,key,prev);const d=a!=null&&b?((a-b)/b*100):null;
+    return `<div class="card kpi"><div class="l">${l}</div><div class="v" data-to="${v}" data-dec="${dec}" data-suf="${suf}">0</div>${d!=null?`<div class="d ${d>=0?'up':'dn'}">${d>=0?'▲':'▼'} ${Math.abs(d).toFixed(1)}% wk/wk</div>`:'<div class="d" style="color:var(--mute)">'+range+'-wk window</div>'}</div>`};
+  $('#kpis').innerHTML=k('Doors','doors',0,'')+k('Contacts','contacts',0,'')+k('Appts set','set',0,'')+k('Appts held','held',0,'')+k('Follow-ups on time','',0,'%','fu')+k('Close rate','',1,'%','rate');
+  $('#lineChart').innerHTML=svgLine(rs,range);$('#fuChart').innerHTML=svgFu(rs,range);$('#liftChart').innerHTML=svgLift(rs);
+  const W1=[WEEKS-1];const ra=rs.filter(r=>r.g==='A');
+  const fuRate=ra.length?sum(ra,'ontime',W1)/Math.max(1,sum(ra,'due',W1))*100:0;
+  $('#scorecard').innerHTML=`<h3>🏆 Weekly scorecard <small>week of Dec 7–13</small></h3><div style="display:flex;align-items:center;gap:14px"><div class="grade">${fuRate>75?'A−':'B'}</div><div style="font-size:13px;color:var(--mute)">Every rep has the Brain — vs their own pre-Brain baseline, the team is up on every funnel step. Biggest win: follow-ups actually happening.</div></div>
+   <div class="score" style="margin-top:10px"><div><div class="l" style="font-size:12px;color:var(--mute)">F/U on time (assistant)</div><b data-to="${fuRate}" data-suf="%">0</b></div><div><div style="font-size:12px;color:var(--mute)">Speed to follow-up</div><b data-to="${avg(ra,'stfu',W1)}" data-dec="1" data-suf=" h">0</b></div>
+   <div><div style="font-size:12px;color:var(--mute)">Assistant actions</div><b data-to="${sum(ra,'use',W1)}">0</b></div><div><div style="font-size:12px;color:var(--mute)">Closes</div><b data-to="${sum(rs,'close',W1)}">0</b></div></div>`;
+  const rows=rs.map(r=>{const o={n:r.n,co:r.co,g:r.g};['doors','contacts','set','held','due','ontime','late','missed','close','use'].forEach(x=>o[x]=sum([r],x,ws));o.cr=o.held?o.close/o.held*100:0;o.stfu=avg([r],'stfu',ws);return o}).sort((a,b)=>(a[sortK]>b[sortK]?1:-1)*sortD);
+  const C=[['n','Rep'],['g','Brain'],['doors','Doors'],['contacts','Contacts'],['set','Appts set'],['held','Held'],['due','F/U due'],['ontime','On time'],['late','Late'],['missed','Missed'],['cr','Close %'],['stfu','Speed→F/U'],['use','Assistant use']];
+  $('#repTbl').innerHTML=`<thead><tr>${C.map(c=>`<th data-k="${c[0]}">${c[1]}${sortK===c[0]?(sortD<0?' ↓':' ↑'):''}</th>`).join('')}</tr></thead><tbody>${rows.map((o,i)=>`<tr style="animation-delay:${i*40}ms"><td><b>${esc(o.n)}</b><div style="font-size:11px;color:var(--mute)">${esc(o.co)}</div></td><td><span class="tag" style="${o.g==='A'?'color:var(--acc)':'color:#9fb8ff'}">Brain</span></td><td>${o.doors}</td><td>${o.contacts}</td><td>${o.set}</td><td>${o.held}</td><td>${o.due}</td><td class="up">${o.ontime}</td><td style="color:var(--warn)">${o.late}</td><td class="dn">${o.missed}</td><td>${o.cr.toFixed(1)}%</td><td>${o.stfu.toFixed(1)} h</td><td>${o.use||'—'}</td></tr>`).join('')}</tbody>`;
+  $$('#repTbl th').forEach(th=>th.onclick=()=>{const kk=th.dataset.k;sortD=sortK===kk?-sortD:-1;sortK=kk;renderMetrics()});
+  countUp();
+}
+['#mRange','#mRep','#mGroup'].forEach(s=>$(s).addEventListener('change',renderMetrics));
+// ---- babysitter
+const LAD=['Nudge rep','Rep grace','AI drafts text','Escalate to AI desk'];
+let FU=[
+ {id:1,b:'od',lead:'Linda Ortiz',ph:true,rep:'Marcus T.',co:'Solar Freedom',last:'Door knock · Sat 3:10 PM',why:'Said “call me Monday after 4”',step:2,draft:'Hi Linda, it\'s Marcus from Solar Freedom — you asked me to reach out Monday after 4. Still a good time to go over your bill savings?'},
+ {id:2,b:'od',lead:'Greg & Tami Holt',ph:true,rep:'Priya K.',co:'Elite Solar Recovery',last:'Appt no-show · Fri',why:'Missed Jamie appointment; no reschedule',step:3,draft:'Hi Greg, sorry we missed each other Friday! Want me to hold Thursday 5:30 for a quick 20-minute review?'},
+ {id:3,b:'dt',lead:'Ruth Chen',ph:false,rep:'Jess R.',co:'Solar Freedom',last:'Recorder note · Mon 4:30 PM',why:'“Come back tomorrow 4:30, husband home”',step:0},
+ {id:4,b:'dt',lead:'D. Washington',ph:true,rep:'Cole M.',co:'Sunpath Partners',last:'Text sent · Mon 11 AM',why:'Waiting on utility bill photo',step:1},
+ {id:5,b:'dt',lead:'Marisol Vega',ph:true,rep:'Ana G.',co:'Elite Solar Recovery',last:'Intake started · Mon',why:'Contract sent, unsigned 24h',step:1},
+ {id:6,b:'ar',lead:'Tom Becker',ph:true,rep:'Tyler B.',co:'Elite Solar Recovery',last:'Call · 6 days ago',why:'Interest cooling; no next step booked',step:2,draft:'Hey Tom, Tyler here — any questions come up since we talked? Happy to send the savings sheet over.'},
+ {id:7,b:'ar',lead:'The Nguyens',ph:false,rep:'Dante W.',co:'Solar Freedom',last:'Door · 4 days ago',why:'No phone on file — needs a revisit',step:0}
+];
+function renderBaby(){
+  const co=$('#gCo').value;const L=FU.filter(f=>!co||f.co===co);
+  [['od','#bOd','#cOd'],['dt','#bDt','#cDt'],['ar','#bAr','#cAr']].forEach(([b,el,ct])=>{const l=L.filter(f=>f.b===b);$(ct).textContent=l.length;
+   $(el).innerHTML=l.map((f,i)=>`<div class="fu" id="fu${f.id}" style="animation-delay:${i*60}ms"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(f.lead)}</b><span class="tag">${f.ph?'📞 phone':'🚪 no phone'}</span></div>
+    <div style="font-size:12px;color:var(--mute)">👤 ${esc(f.rep)} · ${esc(f.co)}<br>Last touch: ${esc(f.last)}</div><div style="font-size:12px;margin-top:4px">${esc(f.why)}</div>
+    <div class="ladder">${LAD.map((s,j)=>`<span class="${j<f.step?'done':j===f.step?'now':''}">${s}</span>`).join('')}</div>
+    <div style="font-size:12px"><b>Next:</b> ${f.step===0?`Nudge ${esc(f.rep.split(' ')[0])} in-app${f.ph?'':' — add to tomorrow\'s walk route'}`:f.step===1?`Waiting — ${esc(f.rep.split(' ')[0])}'s grace window ends 5:30 PM`:f.step===2?'⏳ Homeowner text waiting on Chase\'s approval':'Escalate to AI desk + tell rep'}</div>
+    ${f.draft&&f.step>=2?`<div class="draft">✉️ ${esc(f.draft)}</div>`:''}
+    <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn sm pri" data-a="ok" data-id="${f.id}">${f.step>=2&&f.draft?'Approve &amp; send (Chase)':'Approve step'}</button><button class="btn sm" data-a="snooze" data-id="${f.id}">Snooze 2h</button><button class="btn sm" data-a="mine" data-id="${f.id}">Rep's got it</button></div></div>`).join('')||'<div style="color:var(--mute);font-size:12px">All clear 🎉</div>'});
+  const Q=L.filter(f=>f.draft&&f.step>=2);
+  $('#chaseQ').innerHTML=`<h3>✅ Approve &amp; send (Chase) <span class="tag">${Q.length}</span> <small>babysitter may text homeowners only after Chase approves each one · dry-run, nothing sends</small></h3>`+(Q.map(f=>`<div class="fu"><b>${esc(f.lead)}</b> <span class="tag">⏳ Waiting on Chase's approval</span><div style="font-size:12px;color:var(--mute)">from ${esc(f.rep)}'s number · ${esc(f.co)}</div><div class="draft">✉️ ${esc(f.draft)}</div><div style="display:flex;gap:6px;margin-top:6px"><button class="btn sm pri" data-a="ok" data-id="${f.id}">Approve &amp; send (Chase)</button><button class="btn sm" data-a="mine" data-id="${f.id}">Reject — rep handles</button></div></div>`).join('')||'<div style="color:var(--mute);font-size:12px">Nothing waiting on Chase.</div>');
+  $('#odCt').textContent=FU.filter(f=>f.b==='od').length;
+  $$('#v-baby [data-a]').forEach(b=>b.onclick=()=>{const f=FU.find(x=>x.id==b.dataset.id),a=b.dataset.a;
+    const msg=a==='ok'?(f.step>=2?`✅ Dry-run: text to ${esc(f.lead)} approved by Chase — would send from ${esc(f.rep)}'s number. Nothing sent.`:`✅ Dry-run: ${esc(LAD[f.step])} approved for ${esc(f.lead)}`):a==='snooze'?`💤 Snoozed ${esc(f.lead)} 2h (dry-run)`:`👍 Babysitter backs off ${esc(f.lead)} — ${esc(f.rep)} owns it`;
+    toast(msg);const el=$('#fu'+f.id);if(el)el.classList.add('gone');setTimeout(()=>{FU=FU.filter(x=>x!==f);renderBaby()},350)});
+}
+// ---- routing
+const PIPES={'DoorBoss':'#ffb020','Speed-to-Lead':'#2fd08a','Jamie appointment':'#a979ff','Paralegal':'#5b8cff','Follow-up babysitter':'#ff7a2f','None (archive)':'#8d99b8'};
+const DISPOS=['Appointment set','Interested — call back','Not home — revisit','Wants paralegal review','Contract sent','Not interested','Do not knock'];
+const RULES={};
+COS.forEach((c,ci)=>RULES[c]=[['Appointment set','Jamie appointment','stage: Appt Booked · tag db-appt'],['Interested — call back',ci===2?'Follow-up babysitter':'Speed-to-Lead','tag hot-lead · alert rep'],['Not home — revisit','DoorBoss','stage: Revisit · task to rep'],['Wants paralegal review','Paralegal','stage: Review Requested'],['Contract sent','DoorBoss','stage: Contract Out · babysit 24h'],['Not interested','None (archive)','tag db-ni'],['Do not knock','None (archive)','tag dnk · pin red']].map(r=>({d:r[0],p:r[1],a:r[2]})));
+function renderRoutes(){
+  const co=$('#rCo').value,R=RULES[co];
+  $('#routes').innerHTML=R.map((r,i)=>`<div class="route" style="animation:rise .4s ${i*50}ms both"><div class="dispo"><select data-i="${i}" data-f="d" aria-label="Disposition">${DISPOS.map(d=>`<option ${d===r.d?'selected':''}>${d}</option>`).join('')}</select></div><div class="flow" style="background:linear-gradient(90deg,var(--acc2),${PIPES[r.p]})"></div>
+   <div class="pipe" style="border-color:${PIPES[r.p]}66"><select data-i="${i}" data-f="p" aria-label="Pipeline">${Object.keys(PIPES).map(p=>`<option ${p===r.p?'selected':''}>${p}</option>`).join('')}</select><div class="ptag">${esc(r.a)}</div></div></div>`).join('');
+  $$('#routes select').forEach(s=>s.onchange=()=>{R[s.dataset.i][s.dataset.f]=s.value;renderRoutes()});
+  $('#pipes').innerHTML=Object.entries(PIPES).map(([p,c])=>{const n=R.filter(r=>r.p===p).length;return `<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><i style="width:12px;height:12px;border-radius:4px;background:${c}"></i><span style="flex:1">${p}</span><b>${n}</b> <span style="color:var(--mute);font-size:12px">rule${n===1?'':'s'}</span></div>`}).join('');
+}
+$('#rCo').onchange=renderRoutes;
+$('#addRule').onclick=()=>{RULES[$('#rCo').value].push({d:DISPOS[1],p:'DoorBoss',a:'new rule · prototype'});renderRoutes()};
+$('#saveRules').onclick=()=>toast('💾 Dry-run: '+RULES[$('#rCo').value].length+' rules for '+esc($('#rCo').value)+' validated. Not saved anywhere.');
+// init
+renderDesk();renderBaby();renderRoutes();
+const h=location.hash.slice(1);go(TITLES[h]?h:'desk');
+})();
+</script>
+</body>
+</html>
